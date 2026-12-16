@@ -1,0 +1,49 @@
+"""
+[INPUT]: 依赖 pathlib 定位项目根
+[OUTPUT]: 导出路径常量、关键词列表、DSN、新版选择器、登录态 profile 路径与限速参数
+[POS]: topic3_jd/src 的配置中枢。选择器取自 2026-12-16 实测，京东改版时只需改本文件
+[PROTOCOL]: 更新本头后同步检查 topic3_jd/CLAUDE.md
+"""
+
+from pathlib import Path
+
+BASE = Path(__file__).resolve().parent.parent
+DATA_DIR = BASE / "data"
+OUTPUT_DIR = BASE / "output"
+DATA_DIR.mkdir(parents=True, exist_ok=True)
+OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+
+# ---- 登录态 ----
+# playwright-cli 用这个 profile 目录，登录一次后 Cookie 常驻。
+# 与用户日常浏览器隔离，避免污染；也避免动任何系统代理配置。
+PROFILE_DIR = str(BASE.parent / ".jdprofile")
+
+# ---- 目标 ----
+KEYWORDS = ["笔记本电脑"]
+SEARCH_URL = "https://search.jd.com/Search?keyword={kw}&enc=utf-8&page={page}"
+MAX_PAGES = 2                     # 每关键词抓前 2 页（30 条/页 × 2）
+
+# ---- 选择器（2026-12-16 在 Mira 内置浏览器实测确认）----
+# 2026 版搜索页是 React + CSS Modules，类名带哈希（_price_9y3st_31），旧版 li.gl-item 已彻底失效。
+# 实测命中数：li.gl-item=0、div.gl-i-wrap=0、[data-sku]=60/页。
+# 因此统一用属性锚点 + 类名前缀匹配，不写死哈希值。
+SEL_ITEM = "div[data-sku]"              # 商品卡片根节点
+SEL_TITLE = "[title]"                   # 卡片内 title 属性最长者即商品名
+SEL_PRICE = '[class*="_price_"]'        # 可能带小数（¥7436.65）也可能不带（¥7428）
+SEL_SHOP = '[class*="_name_3z0zc"]'     # 店铺名
+SEL_VOLUME = '[class*="_goods_volume"]' # 评价/销量/种草混合文本
+SCROLL_STEPS = 6                        # 懒加载：一页 60 条，需滚到 60% 才全部渲染
+
+# ---- 存储 ----
+DSN = f"sqlite:///{(DATA_DIR / 'jd.db').as_posix()}"
+
+# ---- 抓取纪律 ----
+# 京东对高频访问极敏感（未登录直接返回「抱歉由于访问频繁导致无法搜索」）。
+# 单页之间留 8 秒，翻页之间留 15 秒，整轮不超过 4 页。
+PAGE_INTERVAL_SEC = 8
+KEYWORD_INTERVAL_SEC = 15
+NAV_TIMEOUT_MS = 45000
+SCROLL_WAIT_MS = 1200
+
+# ---- 清洗阈值（元）----
+PRICE_MIN, PRICE_MAX = 100.0, 50000.0     # 笔记本合理区间

@@ -1,0 +1,133 @@
+{
+  "city": "郑州",
+  "generated_at": "2026-12-17 02:38:54",
+  "clean_report": {
+    "raw": 7,
+    "dropped_invalid_date": 0,
+    "dropped_out_of_range": 0,
+    "filled_missing_temp": 0,
+    "clean": 7
+  },
+  "offline_ready": true,
+  "offline": {
+    "offline_ready": true,
+    "echarts_local": "D:/crawler-course/topic1_weather/output/assets/echarts.min.js",
+    "echarts_size": 1117939,
+    "cdn_dependent": []
+  },
+  "advice": [
+    {
+      "date": "2026-12-16",
+      "day_text": "多云",
+      "high": 4.0,
+      "low": -3.0,
+      "tags": [
+        "低温"
+      ],
+      "advice": "夜间跌破 0℃，注意保暖，谨防水管与车辆结冰",
+      "score": 95
+    },
+    {
+      "date": "2026-12-17",
+      "day_text": "阴",
+      "high": 8.0,
+      "low": -1.0,
+      "tags": [
+        "低温"
+      ],
+      "advice": "夜间跌破 0℃，注意保暖，谨防水管与车辆结冰",
+      "score": 87
+    },
+    {
+      "date": "2026-12-18",
+      "day_text": "小雪",
+      "high": 2.0,
+      "low": -2.0,
+      "tags": [
+        "雨雪",
+        "低温"
+      ],
+      "advice": "有降雪，路面易结冰，建议穿防滑鞋并预留通勤时间；夜间跌破 0℃，注意保暖，谨防水管与车辆结冰",
+      "score": 62
+    },
+    {
+      "date": "2026-12-19",
+      "day_text": "阴",
+      "high": 3.0,
+      "low": -3.0,
+      "tags": [
+        "低温"
+      ],
+      "advice": "夜间跌破 0℃，注意保暖，谨防水管与车辆结冰",
+      "score": 87
+    },
+    {
+      "date": "2026-12-20",
+      "day_text": "晴",
+      "high": 6.0,
+      "low": -1.0,
+      "tags": [
+        "低温"
+      ],
+      "advice": "夜间跌破 0℃，注意保暖，谨防水管与车辆结冰",
+      "score": 95
+    },
+    {
+      "date": "2026-12-21",
+      "day_text": "多云",
+      "high": 7.0,
+      "low": -2.0,
+      "tags": [
+        "低温"
+      ],
+      "advice": "夜间跌破 0℃，注意保暖，谨防水管与车辆结冰",
+      "score": 95
+    },
+    {
+      "date": "2026-12-22",
+      "day_text": "多云",
+      "high": 7.0,
+      "low": -1.0,
+      "tags": [
+        "低温"
+      ],
+      "advice": "夜间跌破 0℃，注意保暖，谨防水管与车辆结冰",
+      "score": 95
+    }
+  ],
+  "summary": {
+    "best_day": {
+      "date": "2026-12-16",
+      "day_text": "多云",
+      "high": 4.0,
+      "low": -3.0,
+      "tags": [
+        "低温"
+      ],
+      "advice": "夜间跌破 0℃，注意保暖，谨防水管与车辆结冰",
+      "score": 95
+    },
+    "worst_day": {
+      "date": "2026-12-18",
+      "day_text": "小雪",
+      "high": 2.0,
+      "low": -2.0,
+      "tags": [
+        "雨雪",
+        "低温"
+      ],
+      "advice": "有降雪，路面易结冰，建议穿防滑鞋并预留通勤时间；夜间跌破 0℃，注意保暖，谨防水管与车辆结冰",
+      "score": 62
+    },
+    "rain_days": [
+      "2026-12-18"
+    ],
+    "avg_high": 5.3,
+    "avg_low": -1.9
+  },
+  "charts": {
+    "temp_trend": "D:\\crawler-course\\topic1_weather\\output\\temp_trend.html",
+    "weather_pie": "D:\\crawler-course\\topic1_weather\\output\\weather_pie.html",
+    "advice_bar": "D:\\crawler-course\\topic1_weather\\output\\advice_bar.html"
+  }
+}

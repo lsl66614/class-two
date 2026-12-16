@@ -1,0 +1,42 @@
+# ---- 虚拟环境 ----
+.venv/
+venv/
+env/
+
+# ---- Python 缓存 ----
+__pycache__/
+*.py[cod]
+*.pyo
+*.egg-info/
+.pytest_cache/
+
+# ---- 浏览器与探测残留 ----
+.jdprofile/
+.playwright-cli/
+.probe/
+
+# ---- 数据与产物 ----
+# 数据库是本地运行产物，不是源码；换机器重建即可（数据源可重抓）
+*.db
+*.db-journal
+*.sqlite
+*.sqlite3
+
+# 原始抓取结果（含平台实时价格，体积大且易变）
+topic3_jd/data/raw.jsonl
+topic2_market/data/*.jsonl
+
+# ---- 日志 ----
+logs/
+
+# ---- 编辑器与系统 ----
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
+.DS_Store
+
+# ---- 交付物目录（PPT/报告由 _deliver 脚本生成，不入库）----
+_deliver/*.pptx
+_deliver/*.docx
+_deliver/out/

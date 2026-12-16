@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<title>价格区间分布表</title>
+<style>
+  body { font-family: system-ui, -apple-system, "PingFang SC", sans-serif;
+         margin: 28px; color: #1f2329; background: #fff; }
+  h1 { font-size: 20px; margin: 0 0 6px; }
+  .sub { color: #646a73; font-size: 13px; margin-bottom: 18px; }
+  table { border-collapse: collapse; width: 520px; font-size: 14px; }
+  th, td { border: 1px solid #dee0e3; padding: 8px 12px; text-align: left; }
+  th { background: #f5f6f7; font-weight: 600; }
+  td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  tr.peak td { background: #e8f3ff; font-weight: 600; }
+  .note { margin-top: 14px; font-size: 12px; color: #646a73; }
+</style></head><body>
+<h1>价格区间分布表</h1>
+<div class="sub">共 245 条报价，单位统一为元/公斤；浅蓝底为条数最多的一档（2-4 元/公斤，占 36.3%）</div>
+<table>
+  <thead><tr><th>价格区间</th><th style="text-align:right">条数</th>
+  <th style="text-align:right">占比</th></tr></thead>
+  <tbody>
+<tr><td>0-2 元/公斤</td><td class='num'>23</td><td class='num'>9.4%</td></tr>
+<tr class='peak'><td>2-4 元/公斤</td><td class='num'>89</td><td class='num'>36.3%</td></tr>
+<tr><td>4-6 元/公斤</td><td class='num'>37</td><td class='num'>15.1%</td></tr>
+<tr><td>6-8 元/公斤</td><td class='num'>22</td><td class='num'>9.0%</td></tr>
+<tr><td>8-10 元/公斤</td><td class='num'>30</td><td class='num'>12.2%</td></tr>
+<tr><td>10-15 元/公斤</td><td class='num'>42</td><td class='num'>17.1%</td></tr>
+<tr><td>15-20 元/公斤</td><td class='num'>2</td><td class='num'>0.8%</td></tr>
+<tr><td>20-30 元/公斤</td><td class='num'>0</td><td class='num'>0.0%</td></tr>
+<tr><td>30-50 元/公斤</td><td class='num'>0</td><td class='num'>0.0%</td></tr>
+<tr><td>50+ 元/公斤</td><td class='num'>0</td><td class='num'>0.0%</td></tr>
+  </tbody>
+</table>
+<div class="note">分箱规则：左闭右开。与「价格区间分布」饼图使用同一套区间，数字可互相对照。</div>
+</body></html>

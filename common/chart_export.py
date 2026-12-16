@@ -1,0 +1,124 @@
+"""
+[INPUT]: 依赖 pathlib 与 shutil 操作文件；正则替换 HTML 里的 CDN 引用
+[OUTPUT]: 导出 render_offline(chart, out_dir, name)、ensure_local_echarts(out_dir)、offline_status(out_dir)
+[POS]: 三个课题共用的图表输出层。pyecharts 只会写 HTML，离线化这一步是它不管的；
+       同时负责把"能不能离线开"这个事实报给 main.py，写进 result.json
+[PROTOCOL]: 更新本头后同步检查 ../CLAUDE.md
+"""
+
+import re
+import shutil
+from pathlib import Path
+
+# pyecharts 生成的 HTML 固定引用这个 CDN
+_ECHARTS_CDN = re.compile(r'https://assets\.pyecharts\.org/assets/v\d+/echarts\.min\.js')
+
+# 项目根（common/ 的上一级）。候选路径先按项目内找，再退回开发机残留路径。
+_PROJECT_ROOT = Path(__file__).resolve().parent.parent
+
+# 找 echarts.min.js 的顺序。按顺序找，第一个够大的就用。
+# 为什么不打包进仓库：1.1 MB 的第三方产物，且 pyecharts 版本升级时要跟着换，放进版本库是负担。
+# 为什么先找项目内：原先只列了三个 D:\ 绝对路径，换机器全部失效，
+# 而失效是静默的——HTML 仍写 assets/echarts.min.js，打开却是白屏。现在换成可移植的查找顺序：
+_ECHARTS_CANDIDATES = [
+    # 1) 项目内共享位置：把 echarts.min.js 放这里，三个课题一起用
+    _PROJECT_ROOT / "common" / "assets" / "echarts.min.js",
+    _PROJECT_ROOT / "assets" / "echarts.min.js",
+    # 2) 任一课题已产出的副本（某课题先跑过，其它课题直接复用，不必重复下载）
+    _PROJECT_ROOT / "topic1_weather" / "output" / "assets" / "echarts.min.js",
+    _PROJECT_ROOT / "topic2_market" / "output" / "assets" / "echarts.min.js",
+    _PROJECT_ROOT / "topic3_jd" / "output" / "assets" / "echarts.min.js",
+    # 3) 开发机残留路径。换机器必然不存在，只作最后兜底，不作为依赖。
+    Path(r"D:\code\3d-footprint-map\node_modules\echarts\dist\echarts.min.js"),
+    Path(r"D:\156\frontend\node_modules\echarts\dist\echarts.min.js"),
+    Path(r"D:\code\123\frontend\node_modules\echarts\dist\echarts.min.js"),
+]
+
+_MIN_SIZE = 100_000      # 小于这个数说明文件损坏或不完整
+
+# 找不到时的醒目告警。文案固定包含"离线化失败"，便于 grep 日志与报告。
+_WARN_MISSING = (
+    "[警告] 离线化失败，HTML 将依赖 CDN —— 未找到 echarts.min.js。\n"
+    "       修复：把 echarts.min.js 放到 {target}，或放 {shared}，重跑即可。\n"
+    "       影响：本机有网时图能看；拷到无网机器上会白屏。"
+)
+
+
+def _warn_missing(out_dir: Path) -> None:
+    print(_WARN_MISSING.format(
+        target=Path(out_dir) / "assets" / "echarts.min.js",
+        shared=_ECHARTS_CANDIDATES[0],
+    ))
+
+
+def find_echarts_source() -> Path | None:
+    """返回第一个可用的 echarts.min.js 源文件路径；一个都没有则返回 None。"""
+    for src in _ECHARTS_CANDIDATES:
+        if src.exists() and src.stat().st_size > _MIN_SIZE:
+            return src
+    return None
+
+
+def ensure_local_echarts(out_dir: Path) -> bool:
+    """把 echarts.min.js 就位到 <out_dir>/assets/。已存在则直接返回 True。
+
+    返回 False 表示本机找不到源文件——此时调用方必须把 CDN 依赖这件事
+    显式报出去（offline_status），不能静默降级。
+    """
+    dst = Path(out_dir) / "assets" / "echarts.min.js"
+    if dst.exists() and dst.stat().st_size > _MIN_SIZE:
+        return True
+    src = find_echarts_source()
+    if src is None:
+        return False
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(src, dst)
+    return True
+
+
+def offline_status(out_dir: Path) -> dict:
+    """报告某课题 output 的离线化就绪情况，供 main.py 写进 result.json。
+
+    offline_ready 的定义是"拷到无网机器双击能开"，两个条件同时成立才算：
+      1. assets/echarts.min.js 已就位且完整；
+      2. 目录下没有任何 HTML 还在引用 CDN。
+    只查第 1 条会漏掉"js 在但 HTML 没替换成功"的半成品状态。
+    """
+    out_dir = Path(out_dir)
+    dst = out_dir / "assets" / "echarts.min.js"
+    local_ok = dst.exists() and dst.stat().st_size > _MIN_SIZE
+    cdn_htmls = []
+    for p in sorted(out_dir.glob("*.html")):
+        try:
+            if _ECHARTS_CDN.search(p.read_text(encoding="utf-8", errors="ignore")):
+                cdn_htmls.append(p.name)
+        except OSError:
+            cdn_htmls.append(p.name)
+    return {
+        "offline_ready": bool(local_ok and not cdn_htmls),
+        "echarts_local": dst.as_posix() if local_ok else None,
+        "echarts_size": dst.stat().st_size if local_ok else 0,
+        "cdn_dependent": cdn_htmls,
+    }
+
+
+def render_offline(chart, out_dir: Path, name: str) -> str:
+    """渲染图表到 out_dir/name，并把 echarts 的 CDN 引用换成本地相对路径。
+
+    为什么必须做：课程汇报会在别的机器上演示，报告也要拷给别人。
+    只要那台机器没网，pyecharts 默认的输出就是一张白纸——不是图坏了，
+    是 echarts.js 没下载下来。本地化之后双击就能开。
+    """
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    path = out_dir / name
+    chart.render(str(path))
+
+    if ensure_local_echarts(out_dir):
+        html = path.read_text(encoding="utf-8")
+        html = _ECHARTS_CDN.sub("assets/echarts.min.js", html)
+        path.write_text(html, encoding="utf-8")
+    else:
+        # 不再静默返回：图仍然产出（有网能看），但必须让人看见降级了
+        _warn_missing(out_dir)
+    return str(path)
