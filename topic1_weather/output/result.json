@@ -1,6 +1,6 @@
 {
   "city": "郑州",
-  "generated_at": "2026-12-17 02:38:54",
+  "generated_at": "2026-12-17 02:52:39",
   "clean_report": {
     "raw": 7,
     "dropped_invalid_date": 0,
@@ -14,6 +14,14 @@
     "echarts_local": "D:/crawler-course/topic1_weather/output/assets/echarts.min.js",
     "echarts_size": 1117939,
     "cdn_dependent": []
+  },
+  "stale": false,
+  "stale_info": {
+    "stale": false,
+    "previous_generated_at": "2026-12-17 02:52:25",
+    "age_hours": 0.0,
+    "threshold_hours": 12,
+    "note": "数据新鲜"
   },
   "advice": [
     {
@@ -45,10 +53,11 @@
       "low": -2.0,
       "tags": [
         "雨雪",
+        "道路结冰",
         "低温"
       ],
-      "advice": "有降雪，路面易结冰，建议穿防滑鞋并预留通勤时间；夜间跌破 0℃，注意保暖，谨防水管与车辆结冰",
-      "score": 62
+      "advice": "有降雪，路面易结冰，建议穿防滑鞋并预留通勤时间；降水叠加剧烈降温，路面可能结冰，驾车降速并保持车距；夜间跌破 0℃，注意保暖，谨防水管与车辆结冰",
+      "score": 44
     },
     {
       "date": "2026-12-19",
@@ -114,16 +123,30 @@
       "low": -2.0,
       "tags": [
         "雨雪",
+        "道路结冰",
         "低温"
       ],
-      "advice": "有降雪，路面易结冰，建议穿防滑鞋并预留通勤时间；夜间跌破 0℃，注意保暖，谨防水管与车辆结冰",
-      "score": 62
+      "advice": "有降雪，路面易结冰，建议穿防滑鞋并预留通勤时间；降水叠加剧烈降温，路面可能结冰，驾车降速并保持车距；夜间跌破 0℃，注意保暖，谨防水管与车辆结冰",
+      "score": 44
     },
     "rain_days": [
       "2026-12-18"
     ],
     "avg_high": 5.3,
     "avg_low": -1.9
+  },
+  "drift": {
+    "ready": false,
+    "reason": "只有 1 个采集日（2026-12-17），漂移分析至少需要 2 个采集日",
+    "fetch_days": [
+      "2026-12-17"
+    ],
+    "n_targets": 0,
+    "n_changed": 0,
+    "summary": {},
+    "changed_targets": [],
+    "weather_changes": [],
+    "chart": null
   },
   "charts": {
     "temp_trend": "D:\\crawler-course\\topic1_weather\\output\\temp_trend.html",

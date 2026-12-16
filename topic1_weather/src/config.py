@@ -1,6 +1,7 @@
 """
 [INPUT]: 依赖 pathlib.Path 定位项目根目录
-[OUTPUT]: 导出 BASE/DATA_DIR/OUTPUT_DIR、STATION_ID、DSN、请求头、限速与调度参数
+[OUTPUT]: 导出 BASE/DATA_DIR/OUTPUT_DIR、STATION_ID、DSN、请求头、限速与调度参数、
+          历史预报与漂移分析阈值、观测表保留条数
 [POS]: topic1_weather/src 的配置中枢，被 fetcher/clean/db/advice/analyze/main/scheduler 共同引用；不含任何业务逻辑
 [PROTOCOL]: 更新本头后同步检查 topic1_weather/CLAUDE.md
 """
@@ -40,6 +41,17 @@ COOLDOWN_SEC = 3
 
 # ---- 数据清洗阈值 ----
 TEMP_MIN, TEMP_MAX = -50, 50        # 超出即判为异常记录
+
+# ---- 历史预报与漂移分析 ----
+# 漂移分析至少要两个采集日的同一目标日才能比较。只有一次采集时，
+# forecast_history 里每个目标日只有一行，无漂移可言——此时跳过出图并在 result.json 标记。
+DRIFT_MIN_FETCH_DAYS = 2            # 至少这么多个采集日才做漂移分析
+DRIFT_MIN_TEMP_DELTA = 1            # 温度变化 >= 该值才算"改口"（单位 ℃）
+
+# ---- 观测表保留策略 ----
+# 实时观测只增不删会缓慢膨胀，且只有"最近怎么样"有价值。
+# 按条数保留而不是按天：采集频率改了也不会失控。
+OBS_KEEP_ROWS = 2000
 
 # ---- 定时调度（scheduler.py 读取）----
 # 天气是低频变化数据，且数据源有 WAF 与冷却限制，不适合高频轮询。

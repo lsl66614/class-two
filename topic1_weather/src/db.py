@@ -1,7 +1,9 @@
 """
 [INPUT]: 依赖 config.DSN；依赖 sqlalchemy 的 create_engine/text
-[OUTPUT]: 导出 get_engine()、init_schema()、upsert_forecast()、insert_observation()
-[POS]: topic1_weather 的存储层。表结构由本文件的 DDL 定义，pipeline 只调用函数不写 SQL；重复采集靠唯一键幂等
+[OUTPUT]: 导出 get_engine()、init_schema()、upsert_forecast()、insert_forecast_history()、
+          insert_observation()、prune_observation()
+[POS]: topic1_weather 的存储层。表结构由本文件的 DDL 定义，pipeline 只调用函数不写 SQL；
+       forecast_daily 存最新快照（覆盖写），forecast_history 存每次采集的追加历史（不覆盖）
 [PROTOCOL]: 更新本头后同步检查 topic1_weather/CLAUDE.md
 """
 
@@ -26,6 +28,29 @@ CREATE TABLE IF NOT EXISTS forecast_daily (
     night_wind  TEXT,
     fetched_at  TEXT    NOT NULL,           -- 本次采集时间，便于回溯"哪天报的"
     PRIMARY KEY (station_id, forecast_date)
+)
+"""
+
+# 历史预报表：与 forecast_daily 字段相同，但主键多了 fetched_date。
+# 为什么必须有这张表：forecast_daily 主键是 (station_id, forecast_date)，同一目标日
+# 被再次预报时走 UPDATE，旧记录永久丢失——于是"昨天报今天 2℃，今天改口说 5℃"
+# 这件事在库里查不出来，预报准确率与漂移分析全部无从下手。
+# 这里只追加不覆盖：同一目标日的每次预报各留一行，分析层才能看出预报怎么演进。
+DDL_FORECAST_HISTORY = """
+CREATE TABLE IF NOT EXISTS forecast_history (
+    station_id    TEXT NOT NULL,
+    city          TEXT,
+    forecast_date TEXT NOT NULL,            -- 被预报的那一天
+    fetched_date  TEXT NOT NULL,            -- 哪天做出的这次预报（YYYY-MM-DD）
+    lead_days     INTEGER,                  -- 提前几天报的 = forecast_date - fetched_date
+    high_temp     INTEGER,
+    low_temp      INTEGER,
+    day_text      TEXT,
+    night_text    TEXT,
+    day_wind      TEXT,
+    night_wind    TEXT,
+    fetched_at    TEXT NOT NULL,            -- 精确到秒的采集时间
+    PRIMARY KEY (station_id, forecast_date, fetched_date)
 )
 """
 
@@ -54,7 +79,12 @@ def get_engine():
 def init_schema() -> None:
     with get_engine().begin() as conn:
         conn.execute(text(DDL_FORECAST))
+        conn.execute(text(DDL_FORECAST_HISTORY))
         conn.execute(text(DDL_OBS))
+        # 分析层按"目标日 + 采集日"扫历史，没索引会全表扫
+        conn.execute(text(
+            "CREATE INDEX IF NOT EXISTS idx_fh_date "
+            "ON forecast_history (station_id, forecast_date)"))
 
 
 def upsert_forecast(rows: list[dict]) -> int:
@@ -79,6 +109,37 @@ def upsert_forecast(rows: list[dict]) -> int:
     return len(rows)
 
 
+def insert_forecast_history(rows: list[dict]) -> int:
+    """把本次采集的 7 天预报追加进历史表，返回写入行数。
+
+    与 upsert_forecast 的区别是**不覆盖**：主键含 fetched_date，
+    同一天内多次采集会各留一行。为支持"一天采集两次"（07:00 与 19:00），
+    fetched_date 只精确到日，同一天内后一次采集会覆盖前一次——
+    这是刻意的：日粒度漂移分析不需要区分同一天内的两次采集，
+    而精确到秒会让"同一天内的抖动"污染"隔天改口"的信号。
+    原始秒级时间仍在 fetched_at 里保留。
+    """
+    if not rows:
+        return 0
+    sql = text("""
+        INSERT INTO forecast_history
+            (station_id, city, forecast_date, fetched_date, lead_days,
+             high_temp, low_temp, day_text, night_text, day_wind, night_wind, fetched_at)
+        VALUES
+            (:station_id, :city, :forecast_date, :fetched_date, :lead_days,
+             :high_temp, :low_temp, :day_text, :night_text, :day_wind, :night_wind, :fetched_at)
+        ON CONFLICT(station_id, forecast_date, fetched_date) DO UPDATE SET
+            city=excluded.city, lead_days=excluded.lead_days,
+            high_temp=excluded.high_temp, low_temp=excluded.low_temp,
+            day_text=excluded.day_text, night_text=excluded.night_text,
+            day_wind=excluded.day_wind, night_wind=excluded.night_wind,
+            fetched_at=excluded.fetched_at
+    """)
+    with get_engine().begin() as conn:
+        conn.execute(sql, rows)
+    return len(rows)
+
+
 def insert_observation(row: dict) -> None:
     sql = text("""
         INSERT INTO observation
@@ -92,3 +153,24 @@ def insert_observation(row: dict) -> None:
     row["alarm_json"] = json.dumps(row.get("alarm_json") or [], ensure_ascii=False)
     with get_engine().begin() as conn:
         conn.execute(sql, row)
+
+
+def prune_observation(station: str, keep: int = config.OBS_KEEP_ROWS) -> int:
+    """只保留最近 keep 条实时观测，返回删除行数。
+
+    为什么要清：scheduler 每天跑 2 次，每次插 1 行，一年 730 行——
+    单看不多，但这类"高频观测 + 只增不删"的表是数据库膨胀的典型来源，
+    而且观测数据只对"最近天气怎么样"有意义，历史价值远低于预报历史。
+    按条数而不是按天数保留：采集频率改了也不会失控。
+    """
+    with get_engine().begin() as conn:
+        n = conn.execute(text("""
+            DELETE FROM observation
+            WHERE station_id = :station
+              AND id NOT IN (
+                  SELECT id FROM observation
+                  WHERE station_id = :station
+                  ORDER BY id DESC LIMIT :keep
+              )
+        """), {"station": station, "keep": keep}).rowcount
+    return int(n or 0)
