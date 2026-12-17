@@ -35,6 +35,10 @@ li { margin: 3px 0; }
 .tut pre { font-size: 12px; }
 blockquote { background: #f7fafc; border-left: 4px solid #a0aec0; padding: 8px 14px; margin: 10px 0; color: #4a5568; }
 hr { border: none; border-top: 1px solid #cbd5e0; margin: 16px 0; }
+.practice { background: #f0fdf4; border: 1px solid #9ae6b4; border-left: 5px solid #22c55e; border-radius: 0 5px 5px 0; padding: 12px 18px; margin: 18px 0; page-break-inside: avoid; }
+.practice h3 { color: #166534; margin-top: 2px; font-size: 14px; }
+.practice ol { margin: 6px 0 0 20px; }
+.practice li { margin: 6px 0; }
 .footer { margin-top: 40px; padding-top: 12px; border-top: 1px solid #cbd5e0; font-size: 12px; color: #718096; }
 </style>
 </head>
@@ -193,8 +197,18 @@ hr { border: none; border-top: 1px solid #cbd5e0; margin: 16px 0; }
 
 
 <h2>实战教程附录：从零手写课题一</h2>
-<p style="color:#4a5568;">以下五篇是写这份总结时同步产出的教学讲解，按「能自己动手」的顺序拆解课题一的完整实现。
-每一篇都可以单独读，也建议按顺序读——第 91 篇的第 0 步（两次 curl 试出接口）是后面所有内容的前提。</p>
+<p style="color:#4a5568;">以下七篇是写这份总结时同步产出的教学讲解，按「能自己动手」的顺序拆解课题一的完整实现，覆盖第 0 步到第 8 步。
+每一篇都可以单独读，也建议按顺序读——第 0 步（两次 curl 试出接口）是后面所有内容的前提。
+<strong>每篇结尾都有「自己动手」小节：2-4 条验证命令 + 一个"改坏再修好"的小练习。</strong>读完不练，等于没读。</p>
+<table><thead><tr><th>篇</th><th>讲哪一步</th><th>核心问题</th></tr></thead><tbody>
+<tr><td>（一）</td><td>第 0-3 步</td><td>从零手写：抓 → 洗 → 存，每步立刻验证</td></tr>
+<tr><td>（二）</td><td>理论</td><td>为什么打接口而不是页面（WAF 三层结构）</td></tr>
+<tr><td>（三）</td><td>第 4 步</td><td>入库：两张表、幂等 upsert</td></tr>
+<tr><td>（四）</td><td>第 5 步</td><td>出图：pyecharts 三步原理、离线化</td></tr>
+<tr><td>（五）</td><td>第 6 步</td><td>业务规则：12 条阈值、扣分权重、<code>hit</code> 机制</td></tr>
+<tr><td>（六）</td><td>第 7 步</td><td>定时调度：cron 触发器、misfire_grace_time</td></tr>
+<tr><td>（七）</td><td>第 8 步</td><td>完整跑一遍 + result.json 逐字段 + 怎么变成报告</td></tr>
+</tbody></table>
 <div class="tut"><h3 class="tut-title">实战教程（一）：从零手写课题一 —— 第 0 步到第 3 步</h3><p class="tut-desc">把项目拆成「抓 → 洗 → 存 → 画 → 说」五件事，每做完一件立刻验证。第 0 步先用两次 curl 试出「页面被 WAF 拦、接口能走通」这条技术路线。</p><p>下面把第一个项目（天气）按「你自己能动手」的顺序拆开。整个项目只做五件事：<strong>抓 → 洗 → 存 → 画 → 说</strong>。每做完一件都能立刻验证，不必等全部写完再运行；初学者最常见的失败就是一口气写完六个文件，然后不知道报错出在哪一步。</p>
 
 <p>先看你现在有什么：<code>D:\crawler-course\.venv</code> 里包都装好了，直接复用，不用再装。</p>
@@ -436,22 +450,39 @@ hr { border: none; border-top: 1px solid #cbd5e0; margin: 16px 0; }
 
 <p><strong>为什么用规则不用模型</strong>：天气建议是可枚举的——“下雪→防滑”“零下→保暖”，写几条 if 就够了，上模型是过度设计。</p>
 
-<pre><code> RULES = [ 
-     (lambda r: "雪" in (r["day_text"] or ""), "雨雪", "有降雪，路面易结冰，建议穿防滑鞋"), 
-     (lambda r: "雨" in (r["day_text"] or ""), "降水", "有降水，携带雨具"), 
-     (lambda r: (r["high_temp"] or 0) - (r["low_temp"] or 0) &gt;= 10, "温差大", "昼夜温差超 10℃，洋葱式穿衣"), 
-     (lambda r: (r["low_temp"] or 0) &lt;= 0, "低温", "夜间跌破 0℃，注意保暖"), 
- ] 
- PENALTY = {"雨雪": 25, "降水": 15, "温差大": 6, "低温": 5} 
-  
- for _, r in df.iterrows(): 
-     tags, tips = [], [] 
-     for cond, tag, tip in RULES: 
-         if cond(r): 
-             tags.append(tag); tips.append(tip) 
-     score = 92 - sum(PENALTY.get(t, 10) for t in tags)      # 基准 92 分 
-     if r["day_text"] in ("晴", "多云"): 
-         score += 8 
+<pre><code> # 取温度：缺失就是缺失，绝不用 0 顶替
+def _t(r, key):
+     v = r.get(key)
+     if v is None: return None
+     try: return float(v)
+     except (TypeError, ValueError): return None
+
+ RULES = [                                  # 顺序即优先级
+     (lambda r, hit: "冻雨" in (r.get("day_text") or ""), "冻雨", "落地成冰，非必要不驾车"),
+     (lambda r, hit: "雪" in (r.get("day_text") or ""),  "雨雪", "路面易结冰，穿防滑鞋"),
+     (lambda r, hit: "雨" in (r.get("day_text") or ""),  "降水", "携带雨具"),
+     # 组合规则：降水 且 低温 ≤0 才结冰
+     (lambda r, hit: hit & {"冻雨", "雨雪", "降水"}
+        and _t(r, "low_temp") is not None and _t(r, "low_temp") &lt;= 0,
+      "道路结冰", "路面可能结冰，驾车降速"),
+     # 两侧都有值才判温差，任一缺失就跳过
+     (lambda r, hit: _t(r, "high_temp") is not None
+        and _t(r, "low_temp") is not None
+        and _t(r, "high_temp") - _t(r, "low_temp") &gt;= 10,
+      "温差大", "昼夜温差超 10℃，洋葱式穿衣"),
+     (lambda r, hit: _t(r, "low_temp") is not None and _t(r, "low_temp") &lt;= 0,
+      "低温", "夜间跌破 0℃，注意保暖"),
+ ]
+ PENALTY = {"冻雨": 30, "雨雪": 25, "降水": 15, "道路结冰": 18, "温差大": 6, "低温": 5}
+
+ for _, r in df.iterrows():
+     tags, tips, hit = [], [], set()
+     for cond, tag, tip in RULES:
+         if cond(r, hit):                     # hit = 已命中的标签集合
+             tags.append(tag); tips.append(tip); hit.add(tag)
+     score = 92 - sum(PENALTY.get(t, 10) for t in tags)      # 基准 92 分
+     if r["day_text"] in ("晴", "多云"):
+         score += 8
      print(r["date"], r["day_text"], max(0, min(100, score)), "；".join(tips) or "天气平稳") </code></pre>
 
 <p><strong>一个容易被忽略的设计</strong>（现成项目的注释里写了）：基准分取 <strong>92 而不是 100</strong>。因为郑州冬天七天里五六天都是“多云无降水”，如果基准 100 再扣分，全被截断成满分，看不出“阴天比晴天略差”。<strong>留 8 分头部空间，晴/多云才能顶到 95，阴天落 87，下雪落 60。</strong> 这种细节写进报告，老师一眼能看出你动过脑子。</p>
@@ -498,7 +529,15 @@ hr { border: none; border-top: 1px solid #cbd5e0; margin: 16px 0; }
 
 <p>卡住的话告诉我报什么错，或者把 <code>print(r.text[:300])</code> 的输出贴给我——我能立刻判断是被拦了、还是接口变了、还是参数写错了。</p>
 
-<p>要不要我把这套 7 步写成一份<strong>带详细注释、能直接跑的练习骨架</strong>（每个文件 30 行左右，留好 TODO 让你自己填），放进 <code>D:\learn-crawler</code>？那样你可以对着填空，比我干讲快得多。 [assistant · done #90 · session claude:436bcd8e-2ddd-4eed-8341-7aa8fa2de7a8]</p></div>
+<p>要不要我把这套 7 步写成一份<strong>带详细注释、能直接跑的练习骨架</strong>（每个文件 30 行左右，留好 TODO 让你自己填），放进 <code>D:\learn-crawler</code>？那样你可以对着填空，比我干讲快得多。 [assistant · done #90 · session claude:436bcd8e-2ddd-4eed-8341-7aa8fa2de7a8]</p>
+<div class="practice"><h3>自己动手</h3>
+<ol>
+<li><strong>复现第 0 步的两次 curl</strong>（新建目录，别动现成项目）：<code>mkdir -p D:/learn-crawler &amp;&amp; cd D:/learn-crawler</code>，先 curl 页面看到「WEB 应用防火墙」页，再 curl 接口看到 JSON。<strong>亲手看到一次失败和一次成功，比读十遍文档记得牢。</strong></li>
+<li><strong>改城市</strong>：把 stationid 从 57083（郑州）改成 54511（北京）、58367（上海），各跑一次 step1.py，看输出的城市名和天气变不变。<strong>体会"换城市只改一个数"。</strong></li>
+<li><strong>找接口</strong>：浏览器打开那个页面 → F12 → Network → 选 Fetch/XHR → 刷新，找到返回 JSON 的那条请求。<strong>这个动作以后每个新网站都要做一次，值得现在练熟。</strong></li>
+<li><strong>故意不传 Referer</strong>：把 HEADERS 里的 Referer 删掉再跑一次，看接口还通不通。</li>
+</ol></div>
+</div>
 <div class="tut"><h3 class="tut-title">实战教程（二）：为什么打接口而不是页面</h3><p class="tut-desc">URL 结构拆解、网页的三层结构（骨架/行为/数据）、WAF 滑块验证的原理、接口 JSON 的完整结构。这是整个课题一的理论地基。</p><p><strong>页面不是核心，接口才是。</strong> 页面是给人看的“外壳”，接口是给程序用的“内核”；而外壳恰好被 WAF 挡住了。</p>
 
 <p>我刚刚实测了两条路径，差别很清楚：</p>
@@ -764,7 +803,15 @@ hr { border: none; border-top: 1px solid #cbd5e0; margin: 16px 0; }
 
 <hr>
 
-<p>要不要我给你一个<strong>「接口结构速查卡」</strong>——把上面所有字段、坑、对应的处理代码写成一页 markdown，你写代码时直接对着查？或者你现在就照着第 1 步跑一遍，跑通了贴报错给我看。 [assistant · done #92 · session claude:436bcd8e-2ddd-4eed-8341-7aa8fa2de7a8]</p></div>
+<p>要不要我给你一个<strong>「接口结构速查卡」</strong>——把上面所有字段、坑、对应的处理代码写成一页 markdown，你写代码时直接对着查？或者你现在就照着第 1 步跑一遍，跑通了贴报错给我看。 [assistant · done #92 · session claude:436bcd8e-2ddd-4eed-8341-7aa8fa2de7a8]</p>
+<div class="practice"><h3>自己动手</h3>
+<ol>
+<li><strong>量一下外壳有多大</strong>：把两边的响应都存下来对比——页面 10648 字节全是 WAF 挑战，接口 2180 字节全是有效数据。<strong>字节数就是"值不值"的直观证据。</strong></li>
+<li><strong>把接口 JSON 完整打出来</strong>：<code>curl -s -H "User-Agent: Mozilla/5.0" "https://weather.cma.cn/api/weather/view?stationid=57083" | python -m json.tool</code>，对着本篇的"接口完整结构"逐个字段核对。</li>
+<li><strong>找页面的接口</strong>：在第 ① 层（HTML 骨架）里搜 <code>daily</code>、搜 <code>api</code>——你会发现骨架里根本没有数据。<strong>这就是"curl 页面拿不到数据"的实证。</strong></li>
+<li><strong>试另一个站号</strong>：把 57083 改成 99999，看接口返回什么（code 不是 0）。<strong>数据源返回错误时是有结构的，不是崩溃。</strong></li>
+</ol></div>
+</div>
 <div class="tut"><h3 class="tut-title">实战教程（三）：第 4 步 入库（存储层）</h3><p class="tut-desc">为什么用数据库而不是 CSV、两张表两种写入策略、幂等 upsert 的原理与实现。</p><h1>第 4 步：入库（存储层）</h1>
 
 <p>先看结果，确认你要写入的目标是对的：</p>
@@ -929,7 +976,15 @@ hr { border: none; border-top: 1px solid #cbd5e0; margin: 16px 0; }
 
 <p><strong>第 4 步到此结束。</strong> 核心一句话：<strong>预报是「每天只有一条、要覆盖」，观测是「每次都要留、要追加」；两者的区别决定了主键和写入方式。</strong></p>
 
-<p>要我接着讲<strong>第 5 步：出图</strong>（<code>analyze.py</code>，pyecharts 怎么把 DataFrame 变成那三张 HTML 图）吗？ [assistant · done #118 · session claude:f02d59ee-8fa1-4bfe-84f0-75156d1a0147]</p></div>
+<p>要我接着讲<strong>第 5 步：出图</strong>（<code>analyze.py</code>，pyecharts 怎么把 DataFrame 变成那三张 HTML 图）吗？ [assistant · done #118 · session claude:f02d59ee-8fa1-4bfe-84f0-75156d1a0147]</p>
+<div class="practice"><h3>自己动手</h3>
+<ol>
+<li><strong>看幂等的效果</strong>：连跑两次 main.py，看 forecast_daily 行数不变（现在 8 行：接口给 7 天 + 昨天那条）、forecast_history 也是 8 行（同一个采集日不新增），而 observation 可能多几行。<strong>覆盖写与追加写的区别，数字自己会说话。</strong></li>
+<li><strong>用 SQL 查</strong>：<code>cd D:/crawler-course/topic1_weather &amp;&amp; ../.venv/Scripts/python.exe -c "import sqlite3; c=sqlite3.connect('data/weather.db'); [print(r) for r in c.execute('SELECT forecast_date, high_temp, low_temp, day_text FROM forecast_daily ORDER BY forecast_date')]"</code>，对照第 4 步的输出看两张表各是什么。</li>
+<li><strong>看历史表</strong>：<code>cd D:/crawler-course/topic1_weather &amp;&amp; ../.venv/Scripts/python.exe -c "import sqlite3; c=sqlite3.connect('data/weather.db'); [print(r) for r in c.execute('SELECT forecast_date, fetched_date, day_text, lead_days FROM forecast_history ORDER BY forecast_date')]"</code>——现在 8 行的 fetched_date 都是 2026-12-17。等明天再跑一次，这张表才会有第二个采集日，漂移分析才 ready。</li>
+<li><strong>试试冲突</strong>：手动 UPDATE 一行的 high_temp，再跑 main.py，看它被覆盖回去。</li>
+</ol></div>
+</div>
 <div class="tut"><h3 class="tut-title">实战教程（四）：第 5 步 出图（可视化层）</h3><p class="tut-desc">pyecharts 的三步工作原理、add_xaxis/add_yaxis/set_global_opts 各自负责什么、两处容易出错的地方。</p><h1>第 5 步：出图（可视化层）</h1>
 
 <p>三张图，三个文件，三种图型。这一步的核心是：<strong>把 DataFrame 里的列原样放进图表配置</strong>。听起来简单，但有两处容易出错。</p>
@@ -1091,8 +1146,99 @@ hr { border: none; border-top: 1px solid #cbd5e0; margin: 16px 0; }
 
 <hr>
 
-<p><strong>第 5 步结束。</strong> 下一步是<strong>第 6 步：业务规则</strong>（<code>advice.py</code>），那 9 条阈值规则和扣分权重怎么设计的；这是整个项目最有「思考含量」的部分，也是答辩时老师最容易问的地方。要继续吗？ [assistant · done #120 · session claude:f02d59ee-8fa1-4bfe-84f0-75156d1a0147]</p></div>
-<div class="tut"><h3 class="tut-title">实战教程（五）：第 7 步 定时调度（scheduler.py）</h3><p class="tut-desc">为什么天气数据适合定时采集、cron 触发器怎么配、misfire_grace_time 与 coalesce 各自解决什么问题。</p><h1>第 7 步：定时调度（scheduler.py）</h1>
+<p><strong>第 5 步结束。</strong> 下一步是<strong>第 6 步：业务规则</strong>（<code>advice.py</code>），那 9 条阈值规则和扣分权重怎么设计的；这是整个项目最有「思考含量」的部分，也是答辩时老师最容易问的地方。要继续吗？ [assistant · done #120 · session claude:f02d59ee-8fa1-4bfe-84f0-75156d1a0147]</p>
+<div class="practice"><h3>自己动手</h3>
+<ol>
+<li><strong>改图</strong>：把 temp_trend.html 里的标题改成"我的气温图"，把图例移到左下角，重跑 main.py 看效果。<strong>pyecharts 的每个 set_global_opts 参数都有对应的图形位置，动手试一次就记住了。</strong></li>
+<li><strong>确认离线</strong>：打开生成的 HTML，搜 <code>assets.pyecharts.org</code>——应该是 0 处，搜 <code>assets/echarts.min.js</code>——应该是 1 处。</li>
+<li><strong>断网打开</strong>：关掉网络双击 HTML，能渲染就说明离线化成功。<strong>这是汇报现场的实况。</strong></li>
+<li><strong>看数据从哪来</strong>：在 temp_trend 的 HTML 里搜 <code>forecast_date</code>，能看到 7 个日期被写进了 JS 变量。<strong>图表的数据就是 DataFrame 的列，没别的魔法。</strong></li>
+</ol></div>
+</div>
+<div class="tut"><h3 class="tut-title">实战教程（五）：第 6 步 业务规则（整个项目最需要思考的部分）</h3>
+<p class="tut-desc">评分怎么来的、规则表怎么读、为什么基准是 92 不是 100。这一篇按升级后的代码讲——规则签名 cond(row, hit)、道路结冰规则、显式判 None，都是这次升级新改的。</p>
+
+<h3>先看实际跑出来的评分（2026-12-17 采集）</h3>
+<pre><code>12-17 阴    ['低温']                 87
+12-18 小雪  ['雨雪','道路结冰','低温']  44   ← 最差
+12-19 阴    ['低温']                 87
+12-20 晴    ['低温']                 95
+12-21 多云  ['低温']                 95
+12-22 多云  ['低温']                 95
+12-23 多云  ['低温']                 95</code></pre>
+<p>三个分数档次：95 / 87 / 44。<strong>为什么是这三个数，而不是别的？</strong>这就是这一步要讲的。</p>
+
+<h3>一、规则表：12 条阈值规则</h3>
+<p>advice.py 的核心是一个元组列表，每条规则由三部分构成：</p>
+<pre><code>(条件函数, 标签, 建议文案)</code></pre>
+<p>升级后的条件函数签名是 <code>cond(row, hit)</code>——多了一个 <code>hit</code> 参数，它是"这条规则之前，已经命中了哪些标签"的集合。为什么需要它，看完第二节就明白。</p>
+<pre><code>(lambda r, hit: _is_snow(r),
+ "雨雪", "有降雪，路面易结冰，建议穿防滑鞋并预留通勤时间"),</code></pre>
+<p>逐层拆解：</p>
+<table><thead><tr><th>部分</th><th>作用</th><th>例子</th></tr></thead><tbody>
+<tr><td>条件函数</td><td>接收一行数据 + 已命中集合，返回 True/False</td><td><code>lambda r, hit: _is_snow(r)</code></td></tr>
+<tr><td>标签</td><td>命中后打上的记号，决定扣几分</td><td><code>"雨雪"</code></td></tr>
+<tr><td>建议文案</td><td>给人看的行动建议，直接进报告</td><td><code>"有降雪，路面易结冰…"</code></td></tr>
+</tbody></table>
+<p>判断天气现象靠<strong>关键词匹配</strong>，不是精确相等：<code>"雪" in _text(r)</code> 能同时命中"小雪""中雪""大雪""雨夹雪"。这是刻意的——接口返回的天气现象有十几种写法，逐个枚举必然漏。</p>
+
+<h3>二、规则顺序就是优先级，hit 就是"别重复扣分"</h3>
+<p>规则按列表顺序逐条试，先命中的先落。<strong>顺序不是随便排的</strong>：</p>
+<pre><code>冻雨 → 雨雪 → 雷阵雨 → 降水 → 道路结冰 → 霾 → 雾 → 温差大 → 高温 → 严寒 → 低温 → 大风</code></pre>
+<p>最危险的（冻雨）排最前，最有把握的判断（关键词明确的）排前面。越靠后的规则越泛（"低温"比"严寒"泛），必须排在更具体的规则后面。</p>
+<p><code>hit</code> 参数解决的是<strong>同一现象被扣两次分</strong>的问题。这次升级前有个真实 bug：</p>
+<pre><code>旧版：冻雨 → 命中"雨雪"（含"雪"字），扣 25
+      冻雨 → 又命中"降水"（含"雨"字），再扣 15
+      实测得分 47，同样的天气，"中雪"只扣 25——冻雨反而比中雪得分高？荒谬。</code></pre>
+<p>修复方式：降水规则的条件里写 <code>not (hit &amp; {"冻雨", "雷阵雨"})</code>——冻雨和雷阵雨已经把"雨"类覆盖了，泛化的降水规则就跳过。这就是 <code>hit</code> 存在的意义：<strong>每条规则都能看到"前面已经判过了什么"，避免同一场雨被算两遍。</strong></p>
+
+<h3>三、基准 92 而不是 100：留出区分度</h3>
+<p>郑州冬季七天里五六天都是"晴/多云"。如果基准取 100 再扣分，这些天全部顶到 100 分——满分截断让它们<strong>看不出差别</strong>（阴天明明比晴天差一点）。</p>
+<p>所以基准取 92，晴/多云 <strong>+8</strong>：</p>
+<table><thead><tr><th>天气</th><th>计算</th><th>得分</th></tr></thead><tbody>
+<tr><td>晴 / 多云（低温 -3℃）</td><td>92 + 8 - 5(低温)</td><td><strong>95</strong></td></tr>
+<tr><td>阴（低温 -1℃）</td><td>92 - 5(低温)</td><td><strong>87</strong></td></tr>
+<tr><td>小雪 + 低温</td><td>92 - 25(雨雪) - 18(道路结冰) - 5(低温)</td><td><strong>44</strong></td></tr>
+</tbody></table>
+<p>三个档次拉开 8 分、51 分的差距——这就是"区分度"。87 分的阴天和 95 分的晴天，用户一眼知道该挑哪天搬家。</p>
+<p><strong>为什么低温只扣 5 分？</strong>冬季郑州天天零下，如果低温扣 20，七天全是低分，评分失去意义。权重按"对出行的实际阻碍"排：冻雨 30 &gt; 雨雪 25 &gt; 严寒 20 &gt; 雷阵雨 22 &gt; 道路结冰 18 &gt; 降水 15 &gt; …&gt; 低温 5。<strong>常见的不代表该重罚，罕见且致命的才重罚。</strong></p>
+
+<h3>四、None 绝不顶替 0：一个真实翻过的坑</h3>
+<pre><code>旧版：r.get("high_temp") or 0     # None 变成 0</code></pre>
+<p>这行的本意是"取不到就当 0"，但 temperature 缺失时它造出假数据：</p>
+<ul>
+<li>最低温 None → 被当成 0℃ → 命中"低温"规则，白白扣 5 分</li>
+<li>高温 None 被当 0℃，与真实最低温 -10℃ 相减 → 造出"温差 10℃"→ 又扣 6 分</li>
+</ul>
+<p><strong>数据里"没有"和"是 0"是两回事。</strong>修复后的 <code>_t()</code> 函数显式判 None：取不到就返回 None，规则里先判 <code>is not None</code> 再比较——判不了就不判，绝不猜。</p>
+
+<h3>五、道路结冰：单条件判不了，必须组合</h3>
+<p>冬季最危险的情况是"有降水且低温 ≤0"——路面结冰。但旧版规则表里完全没有它，因为：</p>
+<ul>
+<li>只看"有降水"：夏天也下雨，不能说结冰</li>
+<li>只看"低温"：晴天零下也结不了冰</li>
+</ul>
+<p>升级后的规则把两个条件<strong>组合</strong>起来：</p>
+<pre><code>(lambda r, hit: _has_precip(hit)
+ and _t(r, "low_temp") is not None and _t(r, "low_temp") &lt;= 0,
+ "道路结冰", "降水叠加剧烈降温，路面可能结冰，驾车降速并保持车距"),</code></pre>
+<p>12-18 的小雪正好命中：雨雪（25）+ 道路结冰（18）+ 低温（5）= 44 分，比单纯"小雪"低得多——因为它真的是那天最危险的情况。</p>
+
+<h3>六、把规则写成数据，不要写成 if-else</h3>
+<p>为什么规则要放进列表，而不是写一串 if-else？<strong>加一条规则 = 往列表加一个元组</strong>，逻辑代码一行不动。这次升级加了"道路结冰"、改了"冻雨"，都是只动 <code>_RULES</code> 表。写 if-else 的话，每加一条规则都要在打分、输出、统计三个地方各改一遍。</p>
+<p>这就是"数据驱动"的设计：逻辑不变，变的是数据。规则表、扣分表（<code>_PENALTY</code> 字典）全是数据，<code>build_advice()</code> 那几十行循环是逻辑，升级期间它几乎没动过。</p>
+
+<div class="practice"><h3>自己动手</h3>
+<ol>
+<li><strong>验证分数</strong>：<code>cd D:/crawler-course/topic1_weather &amp;&amp; ../.venv/Scripts/python.exe -c "import json,pathlib,sys; sys.stdout.reconfigure(encoding='utf-8'); d=json.loads(pathlib.Path('output/result.json').read_text(encoding='utf-8')); [print(a['date'], a['day_text'], a['tags'], a['score']) for a in d['advice']]"</code>——对照本篇开头的表。</li>
+<li><strong>跑规则测试</strong>：<code>cd D:/crawler-course/topic1_weather &amp;&amp; ../.venv/Scripts/python.exe tests/test_advice.py</code>——29 条断言全过说明规则行为与这篇讲的一致。</li>
+<li><strong>改坏再修好（理解 hit 的价值）</strong>：打开 <code>src/advice.py</code>，把降水规则的 <code>and not (hit &amp; {"冻雨", "雷阵雨"})</code> 删掉，跑 <code>tests/test_advice.py</code>——冻雨双算的断言会失败。改回来，测试恢复绿。<strong>亲眼看到 hit 缺失时会发生什么，比读十遍文档记得牢。</strong></li>
+<li><strong>调一次权重</strong>：把 <code>_PENALTY["低温"]</code> 从 5 改成 20，重跑 main.py，看七天评分是不是全被压扁了——体会"常见不该重罚"。</li>
+</ol></div>
+<p><strong>第 6 步结束。</strong></p>
+</div>
+
+<div class="tut"><h3 class="tut-title">实战教程（六）：第 7 步 定时调度（scheduler.py）</h3><p class="tut-desc">为什么天气数据适合定时采集、cron 触发器怎么配、misfire_grace_time 与 coalesce 各自解决什么问题。</p><h1>第 7 步：定时调度（scheduler.py）</h1>
 
 <p>我实际跑了一下调度器，它解析出的配置如下：</p>
 
@@ -1310,7 +1456,87 @@ hr { border: none; border-top: 1px solid #cbd5e0; margin: 16px 0; }
 
 <hr>
 
-<p><strong>第 7 步结束。</strong> 最后一步是<strong>第 8 步：完整跑一遍</strong>，把所有环节串起来验证，并解释 <code>result.json</code> 里每个字段怎么来的、怎么把它变成报告和 PPT。要继续吗？ [assistant · done #124 · session claude:f02d59ee-8fa1-4bfe-84f0-75156d1a0147]</p></div>
+<p><strong>第 7 步结束。</strong> 最后一步是<strong>第 8 步：完整跑一遍</strong>，把所有环节串起来验证，并解释 <code>result.json</code> 里每个字段怎么来的、怎么把它变成报告和 PPT。要继续吗？ [assistant · done #124 · session claude:f02d59ee-8fa1-4bfe-84f0-75156d1a0147]</p>
+<div class="practice"><h3>自己动手</h3>
+<ol>
+<li><strong>看调度器解析出什么</strong>：<code>cd D:/crawler-course/topic1_weather/src &amp;&amp; ../../.venv/Scripts/python.exe -c "import sys; sys.path.insert(0,'.'); import scheduler; s=scheduler.build_scheduler(blocking=False); [print(j.id, j.trigger) for j in s.get_jobs()]"</code>——应输出 <code>weather_daily</code> 与 <code>cron[hour='7,19', minute='0']</code>。</li>
+<li><strong>立刻跑一次</strong>：<code>../../.venv/Scripts/python.exe scheduler.py --once</code>——不必等到 7 点或 19 点。</li>
+<li><strong>常驻试跑</strong>：<code>../../.venv/Scripts/python.exe scheduler.py</code>，看它打印下次触发时间，Ctrl-C 退出。<strong>确认它不会一启动就疯狂跑。</strong></li>
+<li><strong>读日志</strong>：看 <code>logs/weather.log</code>，定时任务的成败都记在里面。</li>
+</ol></div>
+</div>
+
+<div class="tut"><h3 class="tut-title">实战教程（七）：第 8 步 完整跑一遍，读懂 result.json</h3>
+<p class="tut-desc">原文没有讲到的一步（当时话题转向了项目升级）。这一篇按当前代码补全：六步流水线怎么串、result.json 每个字段怎么来的、怎么把它变成报告。</p>
+
+<h3>一、六步流水线：main.py 到底干了什么</h3>
+<p><code>main.py</code> 的 <code>run_once()</code> 按固定顺序做六件事，每一步只调下一层的函数，自己不写业务细节：</p>
+<pre><code>[1/6] 抓取   fetcher.fetch_forecast(station)     → 返回原始 JSON
+[2/6] 清洗   clean.clean_daily(raw, city)        → 返回 (规整表 df, 清洗报告)
+[3/6] 入库   db.upsert_forecast(rows)            → 快照表，覆盖写
+             db.insert_forecast_history(rows)    → 历史表，追加写
+             db.insert_observation(...)          → 实时观测，失败不阻断
+[4/6] 出图   analyze.render_temp_trend(df) 等    → 3 张 HTML
+[5/6] 建议   advice.build_advice(df)             → 逐日评分与文案
+[6/6] 漂移   drift.analyze(station)              → 第 4 张图（数据够时）</code></pre>
+<p>为什么分层：每一步的输入输出都是明确的（JSON 进、DataFrame 出；DataFrame 进、行列表出），任何一层都能单独测试、单独替换。<strong>main.py 里找不到一句 SQL、一个 URL、一条规则</strong>——它们分别住在 db.py、fetcher.py、advice.py 里。</p>
+
+<h3>二、result.json 每个字段怎么来的</h3>
+<p>跑完 <code>main.py</code>，<code>output/result.json</code> 是整个流程的最终产物。它的字段与来源一一对应：</p>
+<table><thead><tr><th>字段</th><th>来自哪一步</th><th>含义 / 怎么用</th></tr></thead><tbody>
+<tr><td><code>city</code> / <code>generated_at</code></td><td>采集</td><td>站点名与生成时间。陈旧判断靠它</td></tr>
+<tr><td><code>clean_report</code></td><td>清洗</td><td>原始 7 条 → 有效几条、补插几个温度、剔除几条越界。<strong>报告里"数据质量"一节直接引用它</strong></td></tr>
+<tr><td><code>offline_ready</code> / <code>offline</code></td><td>出图后检查</td><td>图表能否在无网机器打开。false = 会白屏，先修再交付</td></tr>
+<tr><td><code>stale</code> / <code>stale_info</code></td><td>写结果前检查</td><td>距上次生成是否超 12 小时。true = 调度可能停了</td></tr>
+<tr><td><code>advice</code></td><td>建议层</td><td>逐日数组：date / day_text / tags / advice / score。<strong>PPT 的核心表格就从这取</strong></td></tr>
+<tr><td><code>summary</code></td><td>建议层</td><td>best_day / worst_day / rain_days / 平均温。报告结论段直接念它</td></tr>
+<tr><td><code>drift</code></td><td>漂移层</td><td>ready=false 时看 reason（采集日不足）；ready=true 时看 summary.headline 与改口明细</td></tr>
+<tr><td><code>charts</code></td><td>各图路径</td><td>缺项 = 该图数据不足被跳过（漂移图要第二个采集日才有）</td></tr>
+</tbody></table>
+
+<h3>三、怎么验证一次完整运行是好的</h3>
+<p>跑完看三样东西，缺一不可：</p>
+<pre><code># 1) 控制台：六步是否都过、有无 [警告]
+cd D:/crawler-course/topic1_weather/src
+../../.venv/Scripts/python.exe main.py
+
+# 2) result.json：offline_ready 必须是 true
+../../.venv/Scripts/python.exe -c "import json,pathlib; d=json.loads(pathlib.Path('../output/result.json').read_text(encoding='utf-8')); print('offline_ready=', d['offline_ready'], ' stale=', d['stale'])"
+
+# 3) output/ 目录：3 张 HTML + assets/echarts.min.js 是否都在
+dir ..\output
+dir ..\output\assets</code></pre>
+<p>生成的几张图双击打开，能渲染、无空白，才算通过。<strong>断网状态下再开一遍</strong>——那是汇报现场的真实条件。</p>
+
+<h3>四、从 result.json 到报告：一条命令的思路</h3>
+<p>报告需要的所有数字都在 result.json 里，不需要再读数据库：</p>
+<ul>
+<li>摘要段：city、generated_at、summary.headline（"最佳出行日 X 评分 Y"）</li>
+<li>数据质量段：clean_report 的四个计数</li>
+<li>建议表格：advice 数组直接转表格（date / day_text / tags / score / advice 五列）</li>
+<li>配图：output/ 下 4 张 HTML 截图或直接嵌入</li>
+</ul>
+<p>项目 <code>_deliver/</code> 目录里的 gen_report.py / gen_ppt.py 就是这么干的：读 result.json → 填模板 → 出 docx / pptx。<strong>采集、分析、汇报三层各自独立，靠 result.json 这个文件交接。</strong></p>
+
+<h3>五、常见失败与排查顺序</h3>
+<table><thead><tr><th>现象</th><th>先查什么</th></tr></thead><tbody>
+<tr><td>第 1 步就报错</td><td>网络/接口：curl 一下 API_FORECAST，看是不是 WAF 或断网</td></tr>
+<tr><td>图表打开白屏</td><td>result.json 的 offline_ready；assets/echarts.min.js 在不在</td></tr>
+<tr><td>drift.ready=false</td><td>正常，看 reason。第二天再跑就有了</td></tr>
+<tr><td>stale=true</td><td>scheduler 没在跑；手动跑一次 main.py 恢复新鲜</td></tr>
+<tr><td>评分全是同一个数</td><td>是否把 _PENALTY 改过；advice.py 的 tags 是否全为 ['适宜']</td></tr>
+</tbody></table>
+
+<div class="practice"><h3>自己动手</h3>
+<ol>
+<li><strong>完整跑一遍</strong>：上面第三节的命令按顺序执行，确认 offline_ready=true。</li>
+<li><strong>断网测试</strong>：拔网/关 Wi-Fi，双击 output/temp_trend.html——能正常渲染说明离线化真的成功。</li>
+<li><strong>找字段练习</strong>：打开 result.json，回答三个问题——12-19 的评分为什么是 87？clean_report 里 filled_missing_temp 是几？drift.reason 现在写了什么？答得出来说明这篇读懂了。</li>
+<li><strong>制造一次失败</strong>：把 config.py 里 STATION_ID 改成 "99999"，跑 main.py 看第 1 步怎么报错（接口返回异常），再改回来。<strong>知道失败长什么样，排查时才不慌。</strong></li>
+</ol></div>
+<p><strong>第 8 步结束。至此课题一的 0-8 步全部讲完。</strong></p>
+</div>
+
 
 <h2>数据源限制（外部约束，非代码问题）</h2>
 <div class="warn">中国气象局接口只给"当前实况"（now）和"未来 7 天预报"（daily），<strong>没有历史日实况</strong>。<br>
@@ -1321,7 +1547,7 @@ hr { border: none; border-top: 1px solid #cbd5e0; margin: 16px 0; }
 <h2>验证汇总</h2>
 <table>
 <tr><th>验证项</th><th>结果</th></tr>
-<tr><td>main.py 完整流程</td><td>6 步全过，4 张图，result.json 更新</td></tr>
+<tr><td>main.py 完整流程</td><td>6 步全过，3 张图（temp_trend / weather_pie / advice_bar），result.json 更新</td></tr>
 <tr><td>scheduler --once</td><td>完成，最佳出行日评分 95</td></tr>
 <tr><td>test_advice.py</td><td>29 通过 / 0 失败</td></tr>
 <tr><td>test_drift.py</td><td>23 通过 / 0 失败</td></tr>
@@ -1329,7 +1555,7 @@ hr { border: none; border-top: 1px solid #cbd5e0; margin: 16px 0; }
 <tr><td>课题三 --offline</td><td>102 条入库，4 张图，offline_ready=True</td></tr>
 <tr><td>三课题 HTML 引用</td><td>13 个全部本地 echarts，零 CDN</td></tr>
 <tr><td>requirements.txt</td><td>uv pip compile 完整解析</td></tr>
-<tr><td>git</td><td>3 个提交，工作区干净</td></tr>
+<tr><td>git</td><td>4 个提交（+本份文档），工作区干净</td></tr>
 </table>
 
 <div class="footer">
