@@ -19,7 +19,9 @@
 - `src/drift.py`: 漂移分析层。读 `forecast_history`，比较同一目标日在不同采集日的预报差异，
   回答"12-16 报小雪、12-17 改成中雪了吗"
 - `src/analyze.py`: 可视化层。气温双折线（含冰点标线）、天气现象饼图、适宜度条形图
-- `src/logger.py`: 日志基础设施。`setup(component)` 同时输出终端与 `logs/YYYY-MM-DD.log`
+- `src/logger.py`: 日志适配层。`setup(component)` 同时输出终端与 `logs/weather.log`
+  （`TimedRotatingFileHandler` 按天切分，保留 30 天）。handler 装配在 `common/log_setup.py`，
+  本层只决定自己的文件名与组件名
 - `src/main.py`: 编排入口。`run_once()` 串起六步，结果写 `output/result.json`
 - `src/scheduler.py`: 调度层。cron（07:00/19:00）或 interval 二选一，`--once` 立即跑一次
 - `tests/test_advice.py`: 规则层回归测试，29 条断言

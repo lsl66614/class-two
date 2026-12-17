@@ -1,12 +1,17 @@
 """
-[INPUT]: 依赖 fetcher/db/clean/analyze 四个同目录模块
-[OUTPUT]: 导出 run_once(categories, provinces, max_pages) 完成采集→清洗→入库→出图，并可作为脚本运行
-[POS]: topic2_market 的编排入口。品类×省份的组合在此展开，各层保持无状态
+[INPUT]: 依赖 fetcher/db/clean/analyze 四个同目录模块；依赖 logger 装配日志；依赖 common/chart_export 读离线化状态
+[OUTPUT]: 导出 expand_combos()、run_once(combos, max_pages, budget, cooldown, offline)；
+          可作脚本运行，支持 --dry-run / --offline / --provinces / --breeds / --pages / --budget / --cooldown
+[POS]: topic2_market 的编排入口。「品种 × 省份」组合在此展开，按请求预算分轮次采集；
+       被预算或 503 打断的组合记断点续抓，不从头重来。各层保持无状态；
+       本层是唯一装配日志的地方，各层只取 logging.getLogger(__name__)
 [PROTOCOL]: 更新本头后同步检查 topic2_market/CLAUDE.md
 """
 
+import argparse
 import json
 import sys
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -15,87 +20,326 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent / "common"))
 
 import chart_export
+import logger as logger_mod
 import analyze
 import clean
 import config
 import db
 import fetcher
 
-# 默认采集组合：苹果在三个主产区 + 全国口径
-DEFAULT_JOBS = [
-    ("苹果", "全国", 0, 6),
-    ("苹果", "山东", 15, 3),
-    ("苹果", "河南", 16, 2),
-    ("苹果", "河北", 3, 2),
-]
+log = logger_mod.setup("market.main")
+
+# 超过这个时长没出新结果，就认为数据陈旧（调度没在跑，或一直撞 503）
+STALE_HOURS = 30
 
 
-def run_once(jobs=None, max_pages: int | None = None) -> dict:
-    jobs = jobs or DEFAULT_JOBS
+def _check_stale() -> dict:
+    """读上一次 result.json 的 generated_at，判断数据是否已陈旧。
+
+    必须在覆盖写之前调用——覆盖之后就只剩"刚刚生成"了，永远不陈旧。
+    首次运行没有旧文件，按"不陈旧"处理（无基线可比）。
+    阈值 30 小时而不是 12：惠农网一次完整采集要分多轮、跨几十分钟，
+    且行情本身是日粒度，12 小时会在两次正常采集之间误报。
+    """
+    path = config.OUTPUT_DIR / "result.json"
+    if not path.exists():
+        return {"stale": False, "previous_generated_at": None,
+                "age_hours": None, "threshold_hours": STALE_HOURS,
+                "note": "首次运行，无历史结果可比"}
+    try:
+        prev = json.loads(path.read_text(encoding="utf-8")).get("generated_at")
+        prev_dt = datetime.strptime(prev, "%Y-%m-%d %H:%M:%S")
+    except (OSError, ValueError, TypeError, json.JSONDecodeError):
+        return {"stale": False, "previous_generated_at": None,
+                "age_hours": None, "threshold_hours": STALE_HOURS,
+                "note": "上次 result.json 无法解析，跳过陈旧判断"}
+
+    age = (datetime.now() - prev_dt).total_seconds() / 3600
+    is_stale = age > STALE_HOURS
+    if is_stale:
+        log.warning("数据陈旧：上次生成于 %s，距今 %.1f 小时（阈值 %s 小时）——检查调度器是否在跑",
+                    prev, age, STALE_HOURS)
+    return {"stale": is_stale,
+            "previous_generated_at": prev,
+            "age_hours": round(age, 1),
+            "threshold_hours": STALE_HOURS,
+            "note": "数据陈旧，调度可能已停止" if is_stale else "数据新鲜"}
+
+# 默认采集的省份：全国口径 + 苹果主产区。
+# 每增加一个省份就多 31 个组合（每个品种一个），轮次随之增加，不要一次铺满全国 34 个。
+DEFAULT_PROVINCES = ["全国", "山东", "陕西", "甘肃", "山西", "河南", "辽宁", "新疆"]
+
+
+def expand_combos(category: str = "苹果",
+                  provinces: list[str] | None = None,
+                  breeds: list[str] | None = None) -> list[dict]:
+    """展开「品种 × 省份」组合。
+
+    每个组合在惠农网上有**独立的 5 页免费额度**与独立的声明总数，
+    所以遍历组合是合法扩大样本的手段，不是绕过限制——第 6 页的登录墙对每个组合照样存在。
+
+    参数为空时取全部品种 + DEFAULT_PROVINCES。
+    返回 [{category, breed, breed_id, prov, prov_id}]，全国排最前：
+    它覆盖所有产区、抓到的省份最多，是最有价值的一批数据。
+    """
+    provinces = provinces or DEFAULT_PROVINCES
+    breed_map = config.BREEDS.get(category, {})
+    breeds = breeds or list(breed_map.keys())
+
+    ordered_provs = sorted(provinces, key=lambda p: (p != "全国", provinces.index(p)))
+
+    combos = []
+    for breed in breeds:
+        bid = breed_map[breed]
+        for prov in ordered_provs:
+            combos.append({
+                "category": category,
+                "breed": breed,
+                "breed_id": bid,
+                "prov": prov,
+                "prov_id": config.PROVINCES[prov],
+            })
+    return combos
+
+
+def run_once(combos: list[dict] | None = None, max_pages: int | None = None,
+             budget: int | None = None, cooldown: int | None = None,
+             offline: bool = False) -> dict:
+    """跑一轮完整流程：采集 → 清洗 → 入库 → 出图。
+
+    组合数 × 页数远超单窗口配额（实测约 10 个请求/窗口），所以采集是**分轮次**的：
+    每轮打满 budget 就停下，冷却 cooldown 秒，再开下一轮。
+    这样能把所有组合跑完，而不是撞一次 503 就整轮报废。
+
+    offline=True 时不联网，从快照表读回已采集的报价直接重出图。
+    只改图、不改抓取逻辑时用它——不必为了一张图重新消耗配额。
+    """
     fetched_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    # 必须在写 result.json 之前读旧值，否则永远读到"刚刚生成"
+    stale = _check_stale()
     all_rows: list[dict] = []
+    combo_report: list[dict] = []
+    prev_summary = None       # 离线重放时用来继承采集轮次
+    round_no = 1
 
-    print(f"[1/4] 采集 {len(jobs)} 个组合")
-    for cat_name, prov_name, prov_id, pages in jobs:
-        cat_id = config.CATEGORIES[cat_name]
-        limit = max_pages or pages
-        print(f"  {cat_name} / {prov_name}（cat={cat_id} prov={prov_id} 最多 {limit} 页）")
-        rows = fetcher.crawl(cat_name, cat_id, prov_name, prov_id, max_pages=limit)
-        all_rows.extend(rows)
-        print(f"    小计 {len(rows)} 条")
+    if offline:
+        log.info("[1/4] 离线模式：从 market_quote 读回已采集的报价，不联网")
+        db.init_schema()
+        df = db.load_snapshot()
+        # 离线重放没有"本次采集"这件事。硬造统计是撒谎：
+        # 把库里 440 行说成"本次清洗 440 条、换算 0 条"，读报告的人会以为刚抓了一轮。
+        # 所以采集口径一律继承上一次真实采集留下的 result.json，并标注继承时间。
+        report, combo_report, inherited, prev_summary = {}, [], None, None
+        prev_file = config.OUTPUT_DIR / "result.json"
+        if prev_file.exists():
+            try:
+                prev = json.loads(prev_file.read_text(encoding="utf-8"))
+                report = prev.get("clean_report") or {}
+                combo_report = prev.get("combos") or []
+                prev_summary = prev.get("combo_summary") or None
+                inherited = prev.get("generated_at")
+            except (json.JSONDecodeError, OSError) as e:
+                log.warning("      旧 result.json 读不出来（%s），采集口径留空", e)
+        report = dict(report)
+        report["offline_replay"] = True
+        report["note"] = (f"本次为离线重放（只重出图，未联网）；"
+                          f"采集口径继承自 {inherited or '无（首次运行，无历史可继承）'}")
+        if inherited:
+            log.info("      采集口径继承自上次真实采集 %s", inherited)
+        log.info("      读入 %d 行", len(df))
+    else:
+        combos = combos or expand_combos()
+        max_pages = max_pages or config.MAX_PAGES
+        budget = budget or config.REQUEST_BUDGET
+        cooldown = config.RATE_LIMIT_BACKOFF if cooldown is None else cooldown
 
-    print(f"\n[2/4] 清洗（原始 {len(all_rows)} 条）")
-    df, report = clean.clean(all_rows)
-    print(f"      有效 {report['clean']} 条；"
-          f"无价格 {report['drop_no_price']}、单位未知 {report['drop_unknown_unit']}、"
-          f"越界 {report['drop_out_of_range']}、日期坏 {report.get('drop_bad_date', 0)}；"
-          f"斤→公斤换算 {report['converted']} 条")
+        log.info("[1/4] 采集 %d 个组合（每组合最多 %d 页，每轮预算 %d 请求）",
+                 len(combos), max_pages, budget)
 
-    print("[3/4] 入库")
-    db.init_schema()
-    n = db.upsert_quotes(df, fetched_at)
-    print(f"      写入 market_quote {n} 行（唯一键幂等）")
+        fetcher.reset_budget(budget)
+        # 断点续抓表：组合索引 → 下次应从第几页开始。
+        # 没有它的话，被预算打断的红富士第 2 轮会从 p1 重抓，白花 4 个配额。
+        resume = {}
+        i = 0
+        while i < len(combos):
+            if fetcher.budget_left() <= 0:
+                log.info("  --- 预算用尽，冷却 %ds 后开第 %d 轮 ---", cooldown, round_no + 1)
+                time.sleep(cooldown)
+                fetcher.reset_budget(budget)
+                round_no += 1
+                continue        # 不开新组合，先把被打断的那个续完
 
-    print("[4/4] 聚合与出图")
+            c = combos[i]
+            start = resume.get(i, 1)
+            log.info("  [%d/%d] %s/%s（cat=%s breed=%s prov=%s%s）",
+                     i + 1, len(combos), c["breed"], c["prov"],
+                     c["category"], c["breed_id"], c["prov_id"],
+                     f" 从 p{start} 续" if start > 1 else "")
+            res = fetcher.crawl(c["category"], config.CATEGORIES[c["category"]],
+                                c["breed"], c["breed_id"],
+                                c["prov"], c["prov_id"],
+                                max_pages=max_pages, start_page=start)
+
+            prev = next((r for r in combo_report
+                         if r["breed"] == c["breed"] and r["prov"] == c["prov"]), None)
+            if prev is not None:
+                # 续抓：把这一轮的产出并进同一条组合记录，报告里仍是一个组合
+                prev["got"] += len(res["rows"])
+                prev["pages"] = max(prev["pages"], res["pages"])
+                prev["stop_reason"] = res["stop_reason"]
+                if res["declared_total"] is not None:
+                    prev["declared"] = res["declared_total"]
+            else:
+                combo_report.append({
+                    "category": c["category"], "breed": c["breed"], "prov": c["prov"],
+                    "got": len(res["rows"]), "declared": res["declared_total"],
+                    "pages": res["pages"], "stop_reason": res["stop_reason"],
+                })
+            all_rows.extend(res["rows"])
+            log.info("    小计 %d 条（声明 %s，%s，到第 %d 页）",
+                     len(res["rows"]), res["declared_total"],
+                     res["stop_reason"], res["pages"])
+
+            if res["stop_reason"] in ("rate_limited", "network_error"):
+                # 配额/网络打断：记下断点，先冷却再续抓。
+                # 不冷却就 continue 会立刻撞下一个 503——实测这样连撞三次，
+                # 每次都让封禁窗口重新计时，越重试越久。
+                resume[i] = max(1, res["pages"] + 1)
+                if res["stop_reason"] == "network_error":
+                    # 网络抖动不是配额封禁，短冷却即可；但预算同样被消耗了，照常重置
+                    wait = min(120, cooldown)
+                    log.info("  --- 网络中断，%ds 后从 %s 第 %d 页续抓 ---",
+                             wait, c["breed"], resume[i])
+                else:
+                    wait = cooldown
+                    log.info("  --- 命中配额限制，冷却 %ds 后从 %s 第 %d 页续抓 ---",
+                             wait, c["breed"], resume[i])
+                time.sleep(wait)
+                fetcher.reset_budget(budget)
+                round_no += 1
+                continue
+            resume.pop(i, None)
+            i += 1
+
+        log.info("[2/4] 清洗（原始 %d 条）", len(all_rows))
+        df, report = clean.clean(all_rows)
+        log.info("      有效 %d 条；无价格 %d、单位未知 %d、越界 %d、日期坏 %d；斤→公斤换算 %d 条",
+                 report["clean"], report["drop_no_price"], report["drop_unknown_unit"],
+                 report["drop_out_of_range"], report.get("drop_bad_date", 0),
+                 report["converted"])
+
+        log.info("[3/4] 入库")
+        db.init_schema()
+        n = db.upsert_quotes(df, fetched_at)
+        log.info("      写入 market_quote %d 行（唯一键幂等）", n)
+        h = db.insert_quote_history(df, fetched_at)
+        log.info("      追加 market_quote_history %d 行（采集日 %s，同日重跑覆盖）",
+                 h, fetched_at[:10])
+
+    log.info("[4/4] 聚合与出图")
     stats = db.query_stats()
     charts = {
         "prov_bar": analyze.render_prov_bar(stats["by_prov"]),
         "price_box": analyze.render_price_box(stats["all_prices"]),
         "city_top": analyze.render_city_top(stats["by_city"]),
+        "product_bar": analyze.render_product_bar(stats["by_product"]),
         "dist_table": analyze.render_dist_table(stats["all_prices"]),
         "dist_pie": analyze.render_dist_pie(stats["all_prices"]),
+        "price_trend": analyze.render_price_trend(stats["price_trend"]),
     }
     for k, v in charts.items():
-        print(f"      {k}: {v or '（数据不足，跳过）'}")
+        log.info("      %s: %s", k, v or "（数据不足，跳过）")
+    if not charts["price_trend"]:
+        log.info("      走势图跳过：历史表只有 %d 个采集日，需至少 2 天才画得出趋势",
+                 len(stats["price_trend"]))
 
     # 离线化是否真的成功，必须写进 result.json：图表断网白屏是交付事故
-    offline = chart_export.offline_status(config.OUTPUT_DIR)
-    if not offline["offline_ready"]:
-        print(f"      [警告] 离线化失败，HTML 将依赖 CDN：{offline['cdn_dependent'] or '缺少 assets/echarts.min.js'}")
+    off_status = chart_export.offline_status(config.OUTPUT_DIR)
+    if not off_status["offline_ready"]:
+        log.warning("      离线化失败，HTML 将依赖 CDN：%s",
+                    off_status["cdn_dependent"] or "缺少 assets/echarts.min.js")
 
+    total_rows = db.count_rows()
+    summary = {
+        "total_combos": len(combo_report),
+        "combos_with_data": sum(1 for c in combo_report if c["got"] > 0),
+        "combos_login_wall": sum(1 for c in combo_report if c["stop_reason"] == "login_wall"),
+        "combos_no_data": sum(1 for c in combo_report if c["stop_reason"] == "no_data"),
+        "combos_rate_limited": sum(1 for c in combo_report if c["stop_reason"] == "rate_limited"),
+        "rounds": round_no,
+    }
+    if offline and prev_summary:
+        # 轮次是"这次采集花了几轮"，离线重放没采过，只能用继承来的值。
+        # 不继承的话会报 rounds=1，读的人会以为一轮就抓完了。
+        summary["rounds"] = prev_summary.get("rounds", round_no)
     result = {
         "generated_at": fetched_at,
         "clean_report": report,
-        "offline_ready": offline["offline_ready"], "offline": offline,
+        "combos": combo_report,
+        "combo_summary": summary,
+        "db_total_rows": total_rows,
+        "coverage": stats["coverage"],
+        "offline_ready": off_status["offline_ready"], "offline": off_status,
+        "stale": stale["stale"], "stale_info": stale,
         "by_prov": stats["by_prov"].to_dict("records"),
         "by_product": stats["by_product"].to_dict("records"),
         "by_city_top": stats["by_city"].head(15).to_dict("records"),
+        "price_bins": analyze.price_bins(stats["all_prices"]),
+        "price_trend": stats["price_trend"].to_dict("records"),
         "charts": charts,
     }
     out = config.OUTPUT_DIR / "result.json"
     out.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
 
-    print("\n===== 地域差异结论 =====")
+    log.info("===== 地域差异结论 =====")
     if not stats["by_prov"].empty:
         top = stats["by_prov"].iloc[0]
         bottom = stats["by_prov"].iloc[-1]
-        print(f"最高：{top['省份']} 均价 {top['均价']} 元/公斤（{top['条数']} 条）")
-        print(f"最低：{bottom['省份']} 均价 {bottom['均价']} 元/公斤（{bottom['条数']} 条）")
+        log.info("最高：%s 均价 %s 元/公斤（%s 条）",
+                 top["省份"], top["均价"], top["条数"])
+        log.info("最低：%s 均价 %s 元/公斤（%s 条）",
+                 bottom["省份"], bottom["均价"], bottom["条数"])
         if bottom["均价"]:
-            print(f"价差倍数：{round(top['均价'] / bottom['均价'], 2)} 倍")
-    print(f"结果已写 {out}")
+            log.info("价差倍数：%s 倍", round(top["均价"] / bottom["均价"], 2))
+    if offline:
+        log.info("库里累计 %d 行（离线重放，未联网、未新增）", total_rows)
+    else:
+        log.info("库里累计 %d 行；本次组合 %d 个，其中 %d 个有数据",
+                 total_rows, len(combo_report), result["combo_summary"]["combos_with_data"])
+    log.info("结果已写 %s", out)
     return result
 
 
+def _parse_args(argv=None):
+    ap = argparse.ArgumentParser(description="课题二 惠农网苹果行情采集")
+    ap.add_argument("--provinces", help="逗号分隔的省份名，默认全国+主产区")
+    ap.add_argument("--breeds", help="逗号分隔的品种名，默认全部 31 个")
+    ap.add_argument("--pages", type=int, default=config.MAX_PAGES, help="每组合最多页数")
+    ap.add_argument("--budget", type=int, default=config.REQUEST_BUDGET, help="每轮请求预算")
+    ap.add_argument("--cooldown", type=int, default=config.RATE_LIMIT_BACKOFF,
+                    help="预算用尽后的冷却秒数")
+    ap.add_argument("--dry-run", action="store_true", help="只打印组合清单，不联网")
+    ap.add_argument("--offline", action="store_true",
+                    help="不联网，从 market_quote 读回已采集数据重出图")
+    return ap.parse_args(argv)
+
+
 if __name__ == "__main__":
-    run_once()
+    args = _parse_args()
+
+    if args.offline:
+        run_once(offline=True)
+        sys.exit(0)
+
+    provs = args.provinces.split(",") if args.provinces else None
+    breeds = args.breeds.split(",") if args.breeds else None
+    combos = expand_combos(provinces=provs, breeds=breeds)
+
+    if args.dry_run:
+        log.info("共 %d 个组合：", len(combos))
+        for c in combos:
+            log.info("  %s/%s  cdlist-%s-%s-%s-0-0-1/", c["breed"], c["prov"],
+                     config.CATEGORIES[c["category"]], c["breed_id"], c["prov_id"])
+    else:
+        run_once(combos, max_pages=args.pages, budget=args.budget,
+                 cooldown=args.cooldown)

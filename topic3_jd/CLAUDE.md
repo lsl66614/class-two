@@ -12,13 +12,33 @@
   `load_raw()` 读已落盘数据跳过联网
 - `src/clean.py`: 清洗层。品牌归一（别名→厂商）、系列归属校验、成色判定、
   CPU 型号正则、容量 token 按大小归属内存/硬盘、热度三口径解析
-- `src/db.py`: 存储层。`jd_item`（有 sku）与 `jd_item_nosku`（无 sku 兜底）两张表
-- `src/analyze.py`: 可视化层。价格-热度散点（对数轴）、品牌均价柱状、内存分布饼图、高性价比 TOP12；
+- `src/db.py`: 存储层。三张表：`jd_item`（有 sku，最新快照，覆盖写）、
+  `jd_item_nosku`（无 sku 兜底）、`jd_price_history`（每次采集的价格，主键含 `fetched_date`，只追加）
+- `src/analyze.py`: 可视化层。价格-热度散点（对数轴）、品牌均价柱状、内存分布饼图、高性价比 TOP12、
+  采集日均价走势（读历史表，单日降级）；
   把 pyecharts 的 CDN 引用换成本地 `output/assets/echarts.min.js`
-- `src/main.py`: 编排入口。`--offline` 走已抓数据，否则先检登录态
+- `src/logger.py`: 日志适配层。`setup(component)` 同时输出终端与 `logs/jd.log`
+  （按天切分，保留 30 天）。handler 装配在 `common/log_setup.py`
+- `src/main.py`: 编排入口。`--offline` 走已抓数据，否则先检登录态；
+  换关键词的冷却由本层负责（`KEYWORD_INTERVAL_SEC`），`fetcher` 只管单关键词内部翻页；
+  `result.json` 带 `stale` 字段
+- `src/scheduler.py`: 调度层。cron（默认每日 09:00）或 interval 二选一，`--once` 立即跑一次
 - `data/raw.jsonl`: 已抓原始数据（120 条，京东「笔记本电脑」前 2 页）
 - `data/jd.db`: SQLite 库
-- `output/`: 四张 HTML 图 + `result.json` + `assets/echarts.min.js`
+- `logs/`: 按天切分的日志文件
+- `tests/test_clean.py`: 清洗层与存储层回归测试，63 条断言（用临时库，不碰生产数据）
+- `output/`: 五张 HTML 图 + `result.json` + `assets/echarts.min.js`
+
+## 快照表回答不了"降价了吗"
+
+`jd_item` 主键是 `sku`，同一商品再次采集走 UPDATE，旧价格永久丢失。因此：
+- **要回答"这款降价了吗"，必须读 `jd_price_history`**（主键 `(sku, fetched_date)`，只追加）
+- 同一天内多次采集只保留最后一次：日粒度走势不需要区分同一天内的抖动，
+  精确到秒会让"隔天降价"的信号被同日噪声淹没。原始秒级时间仍在 `fetched_at` 里
+- 无 sku 的行**不进历史表**：连"是不是同一件商品"都无法确认，跨日比较没有意义
+- 走势图只统计全新：二手成交价波动与新品不在一个量级，混进来会让曲线失真
+- 历史表是 2026-12-17 才加的，此前采集的数据不在里面，因此首次跑必然是单点、
+  走势图返回空串。**这是正常状态，不是错误**
 
 ## 关键事实（2026-12-16 实测）
 
@@ -72,14 +92,60 @@
 
 - **未登录必失败**：直连返回「京东验证」页，`div[data-sku]` 计数为 0
 - **首页也会风控**：playwright 独立 profile 访问 `www.jd.com` 返回「内容太火爆了」
-- **登录态来源**：Mira 内置浏览器（账号 `qmb2817…`）。playwright-cli 的 `.jdprofile` 已被风控
+- **登录态来源**：Mega/ego 浏览器登录后导出 Cookie，注入 `.jdprofile`（账号 `qmb2817…`）
 - **容量 token 无关键词**：标题里「16G 1T」「16GB+512GB」都不写「内存/固态」，
   按数值大小归属（4~128 → 内存，256~8192 → 硬盘）比找关键词可靠
 - **图表离线可用**：pyecharts 默认从 `assets.pyecharts.org` 拉 echarts.js，
-  演示机没网就是白屏。`analyze._ensure_local_echarts()` 把本机 echarts 6.0.0 拷到
-  `output/assets/` 并替换 HTML 里的引用
+  演示机没网就是白屏。`common.chart_export.render_offline()` 把本机 echarts 6.0.0 拷到
+  `output/assets/` 并替换 HTML 里的引用。`analyze` 只调它，不自己实现
 - **散点图 pyecharts 坑**：`Scatter.add_xaxis` 必须传空列表，数据全走 `add_yaxis` 的 `[x, y]` 对。
   把 x 值也塞进 `add_xaxis` 会让 echarts 按类目轴解析，y 变成 x 的副本
+
+## 登录态：判据是 Cookie，不是页面文案
+
+早期 `is_logged_in()` 查页面正文里的「我的订单」。那个文案只出现在**搜索页**顶部导航，
+京东**首页**的 `innerText` 取不到，于是同一个会话两个答案（首页 `false`、搜索页 `true`），
+判据跟着「当前停在哪个页面」漂移，产生假阴性。
+
+现在改读 Cookie。Cookie 是**浏览器级状态，与当前页面无关**：
+
+| Cookie | 含义 |
+| --- | --- |
+| `JSESSIONID` | **未登录时也存在，不能当判据** |
+| `unick` | 登录后的昵称 |
+| `sdtoken` | 登录令牌 |
+| `_pst` | 登录态标记 |
+| `thor` | 登录凭据 |
+
+`_LOGIN_COOKIES` 四者任一命中即判已登录。`document.cookie` 读不到 httpOnly，
+必须走 `playwright-cli cookie-list`（等价 CDP `Network.getAllCookies`）。
+
+**不需要单独做「保存登录信息的系统」**：登录态就是浏览器运行时状态，`.jdprofile` 目录
+（已 gitignore）就是它的持久化。`ensure_session()` 负责在浏览器进程被关掉后重开一次，
+Cookie 自动恢复。换机器重新登录一次即可，没有要额外维护的东西。
+
+## 风控：拦截页与空结果必须分开
+
+两者在 DOM 上完全一样——都没有 `div[data-sku]`——但含义相反：
+
+| 现象 | 含义 | 正确动作 |
+| --- | --- | --- |
+| 页面含「访问频繁」/ 标题含「京东验证」 | 被风控拦截 | **立即停手**，等冷却窗口 |
+| 无拦截文案、确实没有商品 | 正常空结果 | 换关键词 |
+
+不分就会在风控状态下把剩余页数全打完，只会让冷却窗口更长。因此 `_SCRAPE_JS` 返回
+`blocked` 标记，0 命中时先看它，被拦就抛 `RiskBlocked`，由 `main` 转成 `SystemExit`。
+
+**风控窗口以十分钟计**。实测连续触发后等 150s、240s 仍被拦。这不是登录失效，
+页面顶部昵称还在。等窗口自然过去再跑，反复重试只会延长封锁。
+
+## 冷却只管导航，不管本地 eval
+
+`_cli(..., throttle=True)` 只标在 `goto` 与 `open` 上。风控数的是打给 `search.jd.com`
+的**请求次数**；对已加载页面发 `eval`（滚动、读 DOM、取 Cookie）不产生新的搜索请求。
+
+早期实现所有 `_cli` 调用统一冷却 8 秒，`scroll_to_load()` 有 7 次 `eval`，
+单页光滚动就要 **56 秒**——跑得慢还不降低风险。改为按需节流后降到 **21.7 秒**。
 
 ## 运行
 
@@ -87,9 +153,32 @@
 # 离线重跑（不联网，用 data/raw.jsonl）
 cd src && ../../.venv/Scripts/python.exe main.py --offline
 
-# 联网重抓（需先在内置浏览器登录）
+# 联网重抓（需先在 ego 浏览器登录京东，Cookie 已注入 .jdprofile）
 cd src && ../../.venv/Scripts/python.exe main.py
+
+# 常驻调度（每日 09:00）
+cd src && ../../.venv/Scripts/python.exe scheduler.py
+cd src && ../../.venv/Scripts/python.exe scheduler.py --once   # 立即跑一次
+
+# 测试（清洗 + 历史表，用临时库）
+cd .. && ../.venv/Scripts/python.exe tests/test_clean.py
 ```
+
+> `scheduler.py --once` **会真实联网采集**。未登录时它只记一行 error 就退出，不会中断调度器。
+> 想验证调度链路是否连通，用桩替换 `main.run_once` 再调 `scheduler.run_once_job()`。
+
+## 本机环境坑
+
+- **`playwright-cli` 是 npm 的 `.cmd` 包装器，没有 `.exe`，两个坑叠在一起**。
+  `fetcher` 因此解析成 `[node, playwright-cli.js]` 直接调用，**不要退回裸命令名**：
+  1. `subprocess.run` 不走 shell、不按 PATHEXT 补全扩展名，直接传 `"playwright-cli"`
+     会抛 `FileNotFoundError: [WinError 2]`
+  2. 即便解析到 `.cmd`，cmd.exe 仍把 URL 里的 `&` 当命令分隔符：
+     `...?keyword=笔记本电脑&enc=utf-8&page=1` 被截成三条命令，报
+     `'enc' 不是内部或外部命令`。改成 node + JS 入口后没有 shell 参与，URL 原样传递
+- **两个 playwright-cli 版本并存，会话注册表互不可见**。全局 `AppData\Roaming\npm\playwright-cli.CMD`
+  是 **0.1.13**（`fetcher` 用的），`npx @playwright/cli@latest` 是 **0.1.26**。
+  用后者开的会话，前者 `list` 看不到并报 `Browser 'jd' is not open`。调试时先确认用的是哪个
 
 ## 实测结论（102 条，其中全新 73）
 

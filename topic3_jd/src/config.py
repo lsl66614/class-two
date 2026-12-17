@@ -39,11 +39,26 @@ DSN = f"sqlite:///{(DATA_DIR / 'jd.db').as_posix()}"
 
 # ---- 抓取纪律 ----
 # 京东对高频访问极敏感（未登录直接返回「抱歉由于访问频繁导致无法搜索」）。
-# 单页之间留 8 秒，翻页之间留 15 秒，整轮不超过 4 页。
+# 两种间隔必须分开，不能混用：
+#   PAGE_INTERVAL_SEC    同一关键词内翻页的间隔，也用于每次 playwright-cli 调用前的冷却
+#   KEYWORD_INTERVAL_SEC 换关键词的间隔，由 main 在关键词循环里执行
+# 旧实现把 KEYWORD_INTERVAL_SEC 的 sleep 写在页循环末尾，等于用"换关键词"的等待
+# 去等"翻页"，而多个关键词之间反而没有间隔——风控最先打的就是这里。
 PAGE_INTERVAL_SEC = 8
 KEYWORD_INTERVAL_SEC = 15
 NAV_TIMEOUT_MS = 45000
 SCROLL_WAIT_MS = 1200
 
+# 单次 playwright-cli 调用的重试次数（仅对超时与临时失败重试，会话失效不重试）
+RETRY_TIMES = 3
+
 # ---- 清洗阈值（元）----
 PRICE_MIN, PRICE_MAX = 100.0, 50000.0     # 笔记本合理区间
+
+# ---- 调度（scheduler.py 用）----
+# 默认每天跑一次：价格日粒度足够，抓太勤只会喂风控。
+# 且历史表主键是 (sku, fetched_date)，同一天内多次采集本来也只留最后一次。
+SCHEDULE_MODE = "cron"              # "cron" | "interval"
+SCHEDULE_CRON_HOURS = (9,)          # 每天 09:00
+SCHEDULE_CRON_MINUTE = 0
+SCHEDULE_INTERVAL_HOURS = 12        # SCHEDULE_MODE="interval" 时生效

@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-17 02:54:21",
+  "generated_at": "2026-12-17 12:35:44",
   "clean_report": {
     "raw": 120,
     "drop_no_title": 0,
@@ -20,6 +20,14 @@
     "echarts_local": "D:/crawler-course/topic3_jd/output/assets/echarts.min.js",
     "echarts_size": 1117939,
     "cdn_dependent": []
+  },
+  "stale": false,
+  "stale_info": {
+    "stale": false,
+    "previous_generated_at": "2026-12-17 12:35:35",
+    "age_hours": 0.0,
+    "threshold_hours": 30,
+    "note": "数据新鲜"
   },
   "by_brand": [
     {
@@ -151,11 +159,21 @@
       "最高": 3096.0
     }
   ],
+  "price_trend": [
+    {
+      "采集日": "2026-12-17",
+      "在售数": 73,
+      "均价": 5326.0,
+      "最低": 2099.0,
+      "最高": 15499.0
+    }
+  ],
   "item_count": 73,
   "charts": {
     "scatter": "D:\\crawler-course\\topic3_jd\\output\\price_comment_scatter.html",
     "brand_bar": "D:\\crawler-course\\topic3_jd\\output\\brand_bar.html",
     "ram_pie": "D:\\crawler-course\\topic3_jd\\output\\ram_pie.html",
-    "value_top": "D:\\crawler-course\\topic3_jd\\output\\value_top.html"
+    "value_top": "D:\\crawler-course\\topic3_jd\\output\\value_top.html",
+    "price_trend": ""
   }
 }

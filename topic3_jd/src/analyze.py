@@ -1,7 +1,9 @@
 """
-[INPUT]: 依赖 pyecharts 的 Scatter/Bar/Pie；依赖 db.query_stats 的聚合结果；依赖 common/chart_export 做离线化
-[OUTPUT]: 导出 render_price_comment_scatter / render_brand_bar / render_ram_pie / render_value_top
-[POS]: topic3_jd 的可视化层。散点图是课题核心（价格 vs 热度），用于筛"高性价比"
+[INPUT]: 依赖 pyecharts 的 Scatter/Bar/Pie/Line；依赖 db.query_stats 的聚合结果；依赖 common/chart_export 做离线化
+[OUTPUT]: 导出 render_price_comment_scatter / render_brand_bar / render_ram_pie /
+          render_value_top / render_price_trend
+[POS]: topic3_jd 的可视化层。散点图是课题核心（价格 vs 热度），用于筛"高性价比"；
+       走势图读历史表，只有 1 个采集日时降级返回空串
 [PROTOCOL]: 更新本头后同步检查 topic3_jd/CLAUDE.md
 """
 
@@ -9,7 +11,7 @@ import sys
 from pathlib import Path
 
 from pyecharts import options as opts
-from pyecharts.charts import Bar, Pie, Scatter
+from pyecharts.charts import Bar, Line, Pie, Scatter
 
 import config
 
@@ -121,3 +123,36 @@ def render_value_top(items, top: int = 12) -> str:
             tooltip_opts=opts.TooltipOpts(trigger="axis"))
     )
     return _write(bar, "value_top.html")
+
+
+def render_price_trend(price_trend) -> str:
+    """按采集日的均价走势。
+
+    只有 1 个采集日时返回空串：一个点画不出趋势，画出来只是一根孤立的值，
+    反而让人误以为"价格稳定"。调用方据此在 result.json 里写明原因。
+    历史表是 2026-12-17 才加的，此前采集的数据不在里面，因此首次跑必然是单点。
+    """
+    if price_trend is None or price_trend.empty or len(price_trend) < 2:
+        return ""
+    dates = price_trend["采集日"].tolist()
+    line = (
+        Line(init_opts=opts.InitOpts(width="1000px", height="420px"))
+        .add_xaxis(dates)
+        .add_yaxis("均价", price_trend["均价"].tolist(), is_smooth=True,
+                   markpoint_opts=opts.MarkPointOpts(
+                       data=[opts.MarkPointItem(type_="max", name="最高"),
+                             opts.MarkPointItem(type_="min", name="最低")]))
+        .add_yaxis("最低价", price_trend["最低"].tolist(), is_smooth=True,
+                   label_opts=opts.LabelOpts(is_show=False))
+        .add_yaxis("最高价", price_trend["最高"].tolist(), is_smooth=True,
+                   label_opts=opts.LabelOpts(is_show=False))
+        .set_global_opts(
+            title_opts=opts.TitleOpts(
+                title="采集日均价走势",
+                subtitle=f"仅统计全新商品；共 {len(price_trend)} 个采集日"),
+            yaxis_opts=opts.AxisOpts(name="元",
+                                     splitline_opts=opts.SplitLineOpts(is_show=True)),
+            xaxis_opts=opts.AxisOpts(name="采集日"),
+            tooltip_opts=opts.TooltipOpts(trigger="axis"))
+    )
+    return _write(line, "price_trend.html")

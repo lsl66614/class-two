@@ -1,26 +1,121 @@
 """
-[INPUT]: 依赖 config 的登录态 profile、选择器候选与限速参数；通过 playwright-cli 子进程驱动真实 Chrome
-[OUTPUT]: 导出 search_keyword(kw, pages) 返回原始 list[dict]；导出 is_logged_in() 判断登录态
-[POS]: topic3_jd 的采集层。京东搜索页是 React 渲染且强反爬，因此走真实浏览器而非 requests
+[INPUT]: 依赖 config 的登录态 profile、选择器候选与限速参数；通过 playwright-cli 子进程驱动真实 Chrome；
+        依赖 tenacity 做重试
+[OUTPUT]: 导出 search_keyword(kw, pages) 返回原始 list[dict]；导出 is_logged_in() 判断登录态；
+        导出 ensure_session() 保证浏览器会话存在；导出 RiskBlocked 表示被风控拦截；导出 load_raw()
+[POS]: topic3_jd 的采集层。京东搜索页是 React 渲染且强反爬，因此走真实浏览器而非 requests。
+       逐页明细走 debug，组合级结论由 main 记 info。
+       冷却只标在导航类调用（goto/open）上，本地 eval 不受限——风控数的是搜索请求次数。
+       登录判据读 Cookie 而非页面文案；0 命中时区分「风控拦截」与「真的没有商品」
 [PROTOCOL]: 更新本头后同步检查 topic3_jd/CLAUDE.md
 """
 
 import json
+import logging
+import shutil
 import subprocess
 import time
+from pathlib import Path
+
+from tenacity import (retry, retry_if_not_exception_type, stop_after_attempt,
+                      wait_exponential)
 
 import config
 
+log = logging.getLogger(__name__)
+
 SESSION = "jd"
 
+# playwright-cli 在本机是 npm 的 .cmd 包装器，没有 .exe。
+# 两处坑都必须绕开，所以这里解析成 [node, js 入口] 而不是裸命令名：
+#   1) subprocess.run 不走 shell、不按 PATHEXT 补全扩展名，直接传 "playwright-cli"
+#      会抛 FileNotFoundError: [WinError 2]；
+#   2) 即便解析到 .cmd，cmd.exe 仍会把 URL 里的 '&' 当成命令分隔符
+#      （`...?keyword=x&enc=utf-8&page=1` 被截成三条命令，报 'enc' 不是内部命令）。
+# 直接调 node + JS 入口没有 shell 参与，URL 原样传递。
+_NODE = shutil.which("node") or "node"
+_CLI_JS = Path(shutil.which("playwright-cli") or "").parent / "node_modules" / "@playwright" / "cli" / "playwright-cli.js"
+_CLI = [_NODE, str(_CLI_JS)] if _CLI_JS.exists() else [shutil.which("playwright-cli") or "playwright-cli"]
 
-def _cli(*args: str, timeout: int = 120) -> str:
-    """调用 playwright-cli，返回 stdout。失败时抛出带 stderr 的异常。"""
-    cmd = ["playwright-cli", f"-s={SESSION}", *args]
-    proc = subprocess.run(cmd, capture_output=True, text=True,
-                          encoding="utf-8", errors="replace", timeout=timeout)
+# 登录后才会写入的 Cookie。JSESSIONID 在未登录时也存在，不能当判据；
+# unick（昵称）、sdtoken、_pst、thor 才是登录态真正落地的凭据。
+_LOGIN_COOKIES = ("unick", "sdtoken", "_pst", "thor")
+
+# 京东风控拦截页的特征文案。拦截页与「搜索结果为空」在 DOM 上一样——
+# 都没有 div[data-sku]——但含义相反：前者必须停手等冷却，后者是正常空结果。
+_BLOCK_MARKERS = ("访问频繁", "京东验证")
+
+# 距上次 playwright-cli 调用的时刻（time.monotonic）。0 表示本轮还没发过请求。
+_last_request_at = 0.0
+
+
+class PageGone(Exception):
+    """浏览器会话已失效（profile 被关掉、进程被杀）。重试没有意义，必须让用户重开。"""
+
+
+class RiskBlocked(Exception):
+    """京东搜索被风控拦截（页面提示「访问频繁」或跳「京东验证」）。
+
+    与「搜索结果为空」在 DOM 上无法区分——两者都没有 div[data-sku]，
+    但含义相反：前者必须停手等冷却窗口，后者是正常的空结果。
+    """
+
+
+def _cooldown() -> None:
+    """距上次导航不足 PAGE_INTERVAL_SEC 就补足。在重试内部调用，而不是调用前睡一次。
+
+    为什么必须写在重试内部：tenacity 的重试间隔是 1/2/4 秒指数退避，
+    若冷却写在重试外层，第一次重试只等 1 秒，比设计的 8 秒还短，
+    正好撞进京东的风控窗口——与课题一 weather 踩过的坑是同一个。
+
+    只管导航，不管本地 eval：风控数的是打给 search.jd.com 的请求次数。
+    对已加载页面发 eval（滚动、读 DOM、取 Cookie）不产生新的搜索请求，
+    若也按 8 秒冷却，单页滚动 7 次就要 56 秒——跑得慢还不降低风险。
+    """
+    global _last_request_at
+    if _last_request_at:
+        elapsed = time.monotonic() - _last_request_at
+        wait = config.PAGE_INTERVAL_SEC - elapsed
+        if wait > 0:
+            log.debug("冷却 %.2fs（距上次导航 %.2fs）", wait, elapsed)
+            time.sleep(wait)
+
+
+@retry(stop=stop_after_attempt(config.RETRY_TIMES),
+       wait=wait_exponential(multiplier=1, min=2, max=12),
+       # 会话失效不重试：浏览器进程没了，重试一万次也是没
+       retry=retry_if_not_exception_type(PageGone),
+       reraise=True)
+def _cli(*args: str, timeout: int = 120, throttle: bool = False) -> str:
+    """调用 playwright-cli，返回 stdout。失败时抛出带 stderr 的异常。
+
+    throttle=True 只给会向京东发请求的子命令（goto、open）用；
+    eval/cookie-list 这类本地操作不受冷却约束，否则一轮采集全是等待。
+    """
+    global _last_request_at
+    if throttle:
+        _cooldown()
+    cmd = [*_CLI, f"-s={SESSION}", *args]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True,
+                              encoding="utf-8", errors="replace", timeout=timeout)
+    except subprocess.TimeoutExpired as exc:
+        # 超时是常见故障（京东大页面 + 滚动懒加载），值得重试一次
+        raise TimeoutError(f"playwright-cli 超时 {timeout}s: {' '.join(cmd)}") from exc
+    finally:
+        # 只有真的发过导航才更新计时，否则本地 eval 会把冷却窗口一直往后推
+        if throttle:
+            _last_request_at = time.monotonic()
+
     if proc.returncode != 0:
-        raise RuntimeError(f"playwright-cli 失败: {' '.join(cmd)}\n{proc.stderr[-800:]}")
+        err = (proc.stderr or "")[-800:]
+        # 会话已关：playwright-cli 会报 "No such session" / "Target closed"
+        # "Browser 'jd' is not open" 是最常见的一种：进程被杀或用户关窗。
+        # 它不是临时故障，重试没有意义，必须让上层重开会话。
+        if ("No such session" in err or "Target closed" in err
+                or "has been closed" in err or "is not open" in err):
+            raise PageGone(f"浏览器会话 {SESSION} 已失效，请重新打开：\n{err}")
+        raise RuntimeError(f"playwright-cli 失败: {' '.join(cmd)}\n{err}")
     return proc.stdout
 
 
@@ -44,19 +139,60 @@ def _eval_json(js: str) -> dict | list | None:
 
 def open_search(kw: str, page: int = 1) -> None:
     url = config.SEARCH_URL.format(kw=kw, page=page)
-    _cli("goto", url, timeout=config.NAV_TIMEOUT_MS // 1000 + 60)
+    # throttle：这是唯一真正向京东发搜索请求的地方，冷却只在这里生效
+    _cli("goto", url, timeout=config.NAV_TIMEOUT_MS // 1000 + 60, throttle=True)
+
+
+def _cookie_map(out: str) -> dict[str, str]:
+    """把 cookie-list 的输出解析成 {name: value}。
+
+    输出形如 `unick=qmb2817... (domain: .jd.com, path: /)`。
+    value 里也可能含 '='，所以只按第一个 '=' 切分。
+    """
+    cookies: dict[str, str] = {}
+    for line in out.splitlines():
+        line = line.strip()
+        if "=" not in line:
+            continue
+        name, _, rest = line.partition("=")
+        cookies[name.strip()] = rest.split(" (domain:", 1)[0].strip()
+    return cookies
 
 
 def is_logged_in() -> bool:
-    """登录态判据：页面上存在「我的订单」或昵称，且不出现登录链接。"""
-    res = _eval_json(
-        "() => {const t=document.body.innerText;"
-        "return {hasOrder: t.includes('我的订单'),"
-        " hasLogin: t.includes('你好，请登录'),"
-        " title: document.title};}")
-    if not isinstance(res, dict):
-        return False
-    return bool(res.get("hasOrder")) and not res.get("hasLogin")
+    """登录态判据：浏览器会话里有京东的登录凭据 Cookie。
+
+    早期实现看页面正文里的「我的订单」文案。那个文案只出现在搜索页顶部导航，
+    京东首页的 innerText 取不到，判据因此跟着当前停在哪个页面漂移，
+    会出现「Cookie 明明在、却报未登录」的假阴性（实测首页 hasOrder=false、
+    搜索页 hasOrder=true，同一个会话两个答案）。
+    现在改读 Cookie：Cookie 是浏览器级状态，与当前页面无关。
+    """
+    cookies = _cookie_map(_cli("cookie-list", "--domain=jd.com"))
+    hit = [n for n in _LOGIN_COOKIES if cookies.get(n)]
+    if hit:
+        log.debug("登录凭据 Cookie：%s", "、".join(hit))
+        return True
+    log.warning("未找到登录凭据 Cookie（需要 %s 中任一）", "、".join(_LOGIN_COOKIES))
+    return False
+
+
+def ensure_session() -> None:
+    """确保浏览器会话活着，并且挂着登录态 profile。
+
+    浏览器进程被用户关掉或机器重启后，playwright-cli 的会话就没了，
+    但 .jdprofile 里的 Cookie 还在——重新 open 一次就恢复登录态。
+    没有这一步，scheduler 每天定时跑时若浏览器没开着，只能记一行 error。
+    """
+    try:
+        _cli("eval", "() => 1", timeout=60)
+        return
+    except PageGone:
+        pass
+    log.info("浏览器会话未运行，用 %s 重开（登录态常驻 profile）", config.PROFILE_DIR)
+    # open 会真的访问 jd.com，算一次导航请求，要进冷却窗口
+    _cli("--profile", config.PROFILE_DIR, "open", "https://www.jd.com/", timeout=180, throttle=True)
+    log.info("      会话已重开")
 
 
 _SCRAPE_JS = """() => {
@@ -88,8 +224,10 @@ _SCRAPE_JS = """() => {
       volume: vol,
     };
   });
+  const t = document.body.innerText;
   return {count: rows.length, title: document.title,
-          bodyHead: document.body.innerText.slice(0, 160), items: rows};
+          bodyHead: t.slice(0, 160), items: rows,
+          blocked: t.includes('访问频繁') || document.title.includes('京东验证')};
 }""" % (config.SEL_ITEM, config.SEL_TITLE, config.SEL_PRICE,
         config.SEL_SHOP, config.SEL_VOLUME)
 
@@ -109,24 +247,35 @@ def scroll_to_load() -> None:
 
 
 def search_keyword(kw: str, pages: int = config.MAX_PAGES) -> list[dict]:
-    """抓一个关键词的前 N 页。每页之间强制冷却。"""
+    """抓一个关键词的前 N 页。
+
+    两种冷却不能混为一谈：
+    PAGE_INTERVAL_SEC 是同一关键词内翻页的间隔，KEYWORD_INTERVAL_SEC 是换关键词的间隔。
+    旧实现在页循环末尾 sleep(KEYWORD_INTERVAL_SEC)，等于把"换关键词"的等待
+    错用在"翻页"上，而多个关键词之间反而没有间隔——风控最先打的就是这里。
+    """
     all_rows: list[dict] = []
     for page in range(1, pages + 1):
-        print(f"    第 {page} 页…")
+        log.debug("    第 %s 页…", page)
         open_search(kw, page)
-        time.sleep(config.PAGE_INTERVAL_SEC)
+        # 导航间隔已由 _cli 的 throttle 保证，这里只等 React 把列表渲染出来
+        time.sleep(config.SCROLL_WAIT_MS / 1000)
         scroll_to_load()
         res = scrape_current_page()
         cnt = res.get("count", 0)
-        print(f"      命中 {cnt} 个商品（title={res.get('title')}）")
+        log.debug("      命中 %s 个商品（title=%s）", cnt, res.get("title"))
         if cnt == 0:
-            print(f"      页面首段文本：{res.get('bodyHead', '')[:120]}")
+            # 0 命中有两种含义：被风控拦了，或这页真的没有商品。
+            # 不区分就会在风控状态下把剩下的页数全打完，只会让冷却窗口更长。
+            if res.get("blocked"):
+                raise RiskBlocked(f"第 {page} 页被京东风控拦截（页面提示「访问频繁」）")
+            log.warning("      第 %s 页 0 命中，页面首段文本：%s",
+                        page, res.get("bodyHead", "")[:120])
             break
         for r in res.get("items", []):
             r["keyword"] = kw
             r["page"] = page
         all_rows.extend(res.get("items", []))
-        time.sleep(config.KEYWORD_INTERVAL_SEC)
     return all_rows
 
 
@@ -144,5 +293,6 @@ def load_raw(path=None) -> list[dict]:
             line = line.strip()
             if line:
                 rows.append(json.loads(line))
-    print(f"      从 {path} 读入 {len(rows)} 条")
+    # 离线模式只有这一次 I/O，条数必须让用户看见，因此记 info 而非 debug
+    log.info("      从 %s 读入 %d 条", path, len(rows))
     return rows

@@ -3,34 +3,110 @@
 > L2 | Parent: ../CLAUDE.md
 
 抓惠农网行情列表页的苹果报价，把「元/斤」统一成「元/公斤」，拆出省/市/县三级产地，
-入库后按省份、城市、品种做聚合，出四张图说明地域价格差异。
+入库后按省份、城市、品种做聚合，出六张图与一份 `report.md` 说明地域价格差异。
 
 ## 成员
 
-- `src/config.py`: 配置中枢。URL 模板、品类 ID、省份 ID 表、DSN、限速、价格阈值
-- `src/fetcher.py`: 采集层。`fetch_page()` / `crawl()`，解析 `li.market-list-item` 的四个 span
+- `src/config.py`: 配置中枢。URL 模板、品类/品种/省份 ID 表、DSN、限速、价格阈值、
+  聚合样本下限（`PROV_MIN_N`/`PRODUCT_MIN_N`）、登录墙判定
+- `src/fetcher.py`: 采集层。`fetch_page()` / `crawl()`（支持 `start_page` 断点续抓），
+  解析 `li.market-list-item` 的四个 span；请求预算 `reset_budget()` / `budget_left()`；
+  `RateLimited` / `LoginWall` / `BudgetExhausted` 三种终止分开报，网络异常折成
+  `network_error` 不崩整轮。逐页明细走 `log.debug`，组合级结论由 `main` 记 `log.info`
 - `src/clean.py`: 清洗层。价格解析、斤→公斤换算、产地拆省市区、异常值剔除
-- `src/db.py`: 存储层。`market_quote` 表，唯一键 `(category, trade_date, product, place)` 幂等
-- `src/analyze.py`: 可视化层。省份均价柱状、价格箱线、高价城市 TOP15、价格区间饼图
-- `src/main.py`: 编排入口。品类×省份组合在此展开，默认 4 个组合
+- `src/db.py`: 存储层。两张表：`market_quote`（最新快照，唯一键 `(category, trade_date, product, place)` 幂等覆盖，
+  含 `breed_filter` 列）、`market_quote_history`（每次采集的报价，主键含 `fetched_date`，只追加）。
+  `query_stats()` 返回 `coverage`（无阈值 distinct 覆盖数，供报告对比基线）
+- `src/analyze.py`: 可视化层。省份均价柱状、价格箱线、高价城市 TOP15、品种均价柱状、
+  价格区间表与饼图、采集日均价走势（读历史表，单日降级）
+- `src/logger.py`: 日志适配层。`setup(component)` 同时输出终端与 `logs/market.log`
+  （按天切分，保留 30 天）。handler 装配在 `common/log_setup.py`
+- `src/main.py`: 编排入口。`expand_combos()` 展开「品种 × 省份」组合；`run_once()` 按请求预算
+  分轮次采集（每轮打满 `REQUEST_BUDGET` 就冷却 `RATE_LIMIT_BACKOFF` 秒再开下一轮），
+  被打断的组合**记断点续抓**；`--offline` 从 `market_quote` 读回数据重出图，
+  采集口径（clean_report/combos/rounds）继承上次真实采集，不伪造；唯一装配日志的地方
+- `src/scheduler.py`: 调度层。cron（默认每日 10:00）或 interval 二选一，`--once` 立即跑一次
+- `src/report.py`: 报告层。读 `result.json` 生成 `output/report.md`，每个数字能指回 JSON 字段，
+  不重新计算。对比基线用 coverage 无阈值口径，不用过滤后的榜单 len
 - `data/market.db`: SQLite 库
-- `output/`: 四张 HTML 图 + `result.json`
+- `logs/`: 按天切分的日志文件
+- `tests/test_clean.py`: 清洗层与存储层回归测试，38 条断言（用临时库，不碰生产数据）
+- `output/`: 六张 HTML 图（prov_bar/price_box/city_top/product_bar/dist_table/dist_pie）+ `price_trend.html`（单日降级为空串）+ `report.md` + `result.json` + `assets/echarts.min.js`
+
+## result.json 关键字段
+
+| 字段 | 含义 | 检查什么 |
+| --- | --- | --- |
+| `offline_ready` | 图表能否在无网机器上打开 | `false` 说明找不到 echarts.min.js，会白屏 |
+| `stale` | 上次结果距今是否超过 30 小时 | `true` 说明调度可能已停 |
+| `price_trend` | 各采集日的均价 | 只有 1 条说明历史表刚建，需再跑一天 |
+| `combo_summary` | 本轮组合的停止原因分布 | `combos_rate_limited` 高说明配额吃紧 |
+| `combos` | 每个组合的 `got`/`declared`/`stop_reason` | `stop_reason=no_data` 表示平台声明总数就是 0（本次 6 个），不是抓取失败 |
+| `coverage` | 全库无阈值 distinct 覆盖数（省份/城市/品种） | 与 `report.md` 基线对比用这一口径，不用榜单 len |
+| `price_bins` | 价格区间分布（分布表与饼图共用） | 占比合计 100%，改桶边界只改 `analyze.price_bins` |
+| `db_total_rows` | `market_quote` 总行数 | 与 `baseline` 245 行对比 |
+| `charts` | 各图路径 | 空串说明该图数据不足被跳过 |
+
+## 快照表回答不了"这周涨了吗"
+
+`market_quote` 主键是 `(category, trade_date, product, place)`，同一行情的再次采集走 UPDATE，
+旧报价永久丢失。因此：
+- **要回答"这周苹果涨了吗"，必须读 `market_quote_history`**（主键含 `fetched_date`，只追加）
+- `trade_date` 是**平台标的行情日**，`fetched_date` 是**我们的采集日**。两者可能不同
+  （周末平台不更新行情）。走势按 `fetched_date` 分组才有意义——它回答的是
+  "我们每天看到的价格怎么变"，不是"平台标的哪天的行情"
+- 同一天内多次采集只保留最后一次（`ON CONFLICT DO UPDATE`）
+- 走势图只统计能拆出省份的报价：产地拆不出省的连"哪里的价格"都说不清，混进均值只会失真
+- 历史表是 2026-12-17 才加的，此前采集的数据不在里面，因此首次跑必然是单点、
+  走势图返回空串。**这是正常状态，不是错误**
 
 ## 关键事实（全部实测）
 
-- **分页路径**：`/hangqing/cdlist-<品类ID>-0-<省ID>-0-0-<页>/`。省ID=0 为全国不限
-- **平台硬上限 5 页**：第 6 页起返回的页面不含列表项（HTML 里只剩 1 条分页链接、无总条数文案）。
-  无论声明总数是 378 还是 94，免费可见都只有 5 页 = 75 条。这不是抓取失败，是展示限制
-- **限流**：2.5 秒间隔连打 20 次会触发 503。稳定值 `PAGE_INTERVAL_SEC = 5.0`，503 冷却 45 秒
+- **分页路径**：`/hangqing/cdlist-<品类ID>-<品种ID>-<省ID>-0-0-<页>/`。**品种 ID 在第 2 段**（紧跟品类），
+  不是第 3 段；品种ID=0 为不限品种，省ID=0 为全国不限。例：`cdlist-2001636-1035-0-15-0-1/` = 苹果/红富士/山东
+- **每个品种组合有独立的 5 页免费额度**：遍历多个品种能拿到远超单一口径的样本，且不碰登录墙
+- **未登录只可见前 5 页**：第 6 页起 `li.market-list-item` 为 0，且登录弹窗从 `display:none` 变为可见。
+  这是**登录墙**，不是"平台没有更多数据"，也不是抓取失败。判定必须「列表 0 条 + 弹窗可见 + 文案含"继续浏览，请登录"」三条同时成立，
+  只查节点存在会把正常页误判成墙（正常页也带同一个 `m-dialog`，只是隐藏着）。
+  实测证据：`.probe/wall_p1.html` 15 条 + 弹窗隐藏；`.probe/wall_p6.html` 0 条 + 弹窗可见
+- **503 是滑动窗口内的请求配额，不是永久封禁，也不是瞬时速率限制**：实测（`.probe/probe_quota.py`）
+  冷却 620s 后、10s 间隔连打 10 个全 200，第 11 个 503；冷启动第一个请求查任意品种都 200 ——
+  说明 503 与品种无关，是出口 IP 的计数。冷却 150s 后首请求仍 503，600s 可完全恢复。
+  因此 `PAGE_INTERVAL_SEC = 10.0` 只是消耗配额的快慢，真正决定成败的是
+  「一次窗口内打几个」+「冷却多久」。`REQUEST_BUDGET = 9` 是主动留余量的自限，
+  `RATE_LIMIT_BACKOFF = 600` 是实测的恢复时长。命中后**整轮停下**不重试——
+  旧实现 `sleep(45)` 后 `raise_for_status` 触发 tenacity 再试 3 次，每次都撞 503，把封禁拖得更长
+- **组合展开是扩大样本的合法手段**：每个「品种 × 省份」组合有独立的 5 页额度与独立声明总数。
+  31 品种 × 全国 = 31 个组合，样本量远超单一口径的 5 页 = 75 条。
+  这不是绕过限制——第 6 页的登录墙对每个组合照样存在
 - **单位**：页面是「元/斤」，需 ×2 换算「元/公斤」。`JIN_TO_KG = 2.0`
 - **产地串无分隔**：「云南昭通市」是省名+市名连写，贪婪正则会把整串当省名。
   必须拿 `config.PROVINCES` 做前缀匹配，不能用正则猜
 - `p2.html` 这种路径返回 301，无效；只有 cdlist 路径的页码递增有效
+- **`crawl()` 返回 dict 不是 list**：`{rows, declared_total, stop_reason, pages}`。
+  调用方必须取 `res["rows"]`——直接 `extend(res)` 会把字典的键当成数据写进库
 
 ## 运行
 
 ```bash
-cd src && ../../.venv/Scripts/python.exe main.py
+cd src && ../../.venv/Scripts/python.exe main.py                    # 默认：31 品种 × 8 省份
+cd src && ../../.venv/Scripts/python.exe main.py --dry-run          # 只打印组合清单，不联网
+cd src && ../../.venv/Scripts/python.exe main.py --provinces 全国    # 只跑全国口径（31 组合）
+cd src && ../../.venv/Scripts/python.exe main.py --breeds 红富士,嘎啦 --provinces 全国,山东 --pages 2
 ```
+
+参数：`--provinces` / `--breeds` 逗号分隔；`--pages` 每组合页数上限（默认 5）；
+`--budget` 每轮请求预算（默认 9）；`--cooldown` 预算用尽后的冷却秒数（默认 600）；
+`--offline` 不联网，从库里读回已采集数据重出图（改图、调参时用它，不要为一张图重新消耗配额）。
+
+```bash
+cd src && ../../.venv/Scripts/python.exe main.py --offline          # 只重出图，不联网
+cd src && ../../.venv/Scripts/python.exe scheduler.py               # 常驻调度（每日 10:00）
+cd src && ../../.venv/Scripts/python.exe scheduler.py --once        # 立即跑一次（会真的联网采集）
+cd .. && ../.venv/Scripts/python.exe tests/test_clean.py            # 清洗与历史表测试
+```
+
+> `scheduler.py --once` 与 `main.py` 一样**会真实联网采集**，不是空跑验证。
+> 只想验证调度链路是否连通，用桩替换 `main.run_once` 再调 `scheduler.run_once_job()`。
 
 [PROTOCOL]: 更新本头后同步检查 ../CLAUDE.md

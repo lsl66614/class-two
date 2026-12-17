@@ -1,15 +1,19 @@
 """
-[INPUT]: 依赖 pathlib 与 shutil 操作文件；正则替换 HTML 里的 CDN 引用
+[INPUT]: 依赖 pathlib 与 shutil 操作文件；正则替换 HTML 里的 CDN 引用；依赖标准库 logging
 [OUTPUT]: 导出 render_offline(chart, out_dir, name)、ensure_local_echarts(out_dir)、
           find_echarts_source()、offline_status(out_dir)
 [POS]: 三个课题共用的图表输出层。pyecharts 只会写 HTML，离线化这一步是它不管的；
-       同时负责把"能不能离线开"这个事实报给 main.py，写进 result.json
+       同时负责把"能不能离线开"这个事实报给 main.py，写进 result.json。
+       告警走 logging，由各课题的 logger 决定落到哪个文件
 [PROTOCOL]: 更新本头后同步检查 ../CLAUDE.md
 """
 
+import logging
 import re
 import shutil
 from pathlib import Path
+
+log = logging.getLogger(__name__)
 
 # pyecharts 生成的 HTML 固定引用这个 CDN
 _ECHARTS_CDN = re.compile(r'https://assets\.pyecharts\.org/assets/v\d+/echarts\.min\.js')
@@ -46,7 +50,8 @@ _WARN_MISSING = (
 
 
 def _warn_missing(out_dir: Path) -> None:
-    print(_WARN_MISSING.format(
+    # 文案固定包含"离线化失败"，便于 grep 日志与报告
+    log.warning(_WARN_MISSING.format(
         target=Path(out_dir) / "assets" / "echarts.min.js",
         shared=_ECHARTS_CANDIDATES[0],
     ))

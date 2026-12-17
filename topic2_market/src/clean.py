@@ -1,7 +1,10 @@
 """
 [INPUT]: 依赖 config 的价格阈值与换算系数；依赖 pandas
-[OUTPUT]: 导出 clean(df) 返回 (清洗后 DataFrame, 清洗报告)
-[POS]: topic2_market 的清洗层。把"元/斤"统一成"元/公斤"，从 place 拆出省/市/县三级，剔除非报价行
+[OUTPUT]: 导出 clean(rows) 返回 (清洗后 DataFrame, 清洗报告)、split_place(place)、
+          parse_price(text)、keep_columns()
+[POS]: topic2_market 的清洗层。把"元/斤"统一成"元/公斤"，从 place 拆出省/市/县三级，剔除非报价行。
+       保留 breed_filter（筛选条件）与 product（列表项品种名）两列，两者不是同一个东西。
+       任何一步把行剔光都正常返回空表，不抛异常
 [PROTOCOL]: 更新本头后同步检查 topic2_market/CLAUDE.md
 """
 
@@ -51,10 +54,16 @@ def split_place(place: str | None) -> dict:
 
 
 def parse_price(text: str | None) -> tuple[float | None, str | None]:
-    """'1.02元/斤' → (1.02, '斤')；'2.5元/公斤' → (2.5, '公斤')；无数字 → (None, None)"""
+    """'1.02元/斤' → (1.02, '斤')；'5元/箱' → (5.0, '箱')；无"数字+元/单位"结构 → (None, None)
+
+    单位不做白名单过滤，原样返回。为什么：若正则只认 斤/公斤/千克/kg/吨，
+    那么"5元/箱"会因为没有数字被算成「无价格」，报告里的「单位未知」永远为 0——
+    两类本该分开统计的剔除原因被合并成一类，看报告的人就分不清
+    "页面没写价" 与 "写了价但单位看不懂"。归一与剔除交给调用方。
+    """
     if not text:
         return None, None
-    m = re.search(r"([\d.]+)\s*元\s*/\s*(斤|公斤|千克|kg|吨)", text)
+    m = re.search(r"([\d.]+)\s*元\s*/\s*([^\s\d，,。；;、()（）]+)", text)
     if not m:
         return None, None
     try:
@@ -106,6 +115,15 @@ def clean(rows: list[dict]) -> tuple[pd.DataFrame, dict]:
     report["drop_bad_date"] = int(bad_date.sum())
     df = df[~bad_date].copy()
 
+    # 前面每一步都可能把全部行剔光。空表继续往下走会在 .str 访问器上报
+    # "Can only use .str accessor with string values"，那不是业务错误，
+    # 而是"这份数据一条都用不上"——必须正常返回空表，让上层照常出报告。
+    # 不能直接 df[keep_columns()]：此时 prov_short/city/county 还没建出来，
+    # 取列会 KeyError。必须从零构造同构空表。
+    if df.empty:
+        report["clean"] = 0
+        return pd.DataFrame(columns=keep_columns()), report
+
     places = df["place"].map(split_place)
     df["prov"] = [p["prov"] for p in places]
     df["city"] = [p["city"] for p in places]
@@ -118,7 +136,18 @@ def clean(rows: list[dict]) -> tuple[pd.DataFrame, dict]:
     df["trade_date"] = df["trade_date"].dt.strftime("%Y-%m-%d")
 
     report["clean"] = len(df)
-    keep = ["category", "trade_date", "product", "place", "prov_short",
+    return df[keep_columns()].reset_index(drop=True), report
+
+
+def keep_columns() -> list[str]:
+    """清洗后保留的列。抽成函数是为了空表分支也能返回同构的列，
+    否则上层 `df["price_kg"]` 之类的访问在空表上会抛 KeyError。
+
+    breed_filter 记录"这条报价是从哪个品种筛选下抓到的"。它不是 product——
+    product 是列表项自己写的品种名（全国口径下什么品种都有），
+    breed_filter 是我们主动选的那个筛选条件。两者在"红富士/全国"组合里恰好一致，
+    在"全国/全国"组合里则完全不同。分开记才能回答"哪些数据来自定向抓取"。
+    """
+    return ["category", "trade_date", "product", "place", "prov_short",
             "city", "county", "price_kg", "price_raw", "price_unit",
-            "page", "province_filter"]
-    return df[keep].reset_index(drop=True), report
+            "page", "breed_filter", "province_filter"]
