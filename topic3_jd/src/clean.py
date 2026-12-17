@@ -188,6 +188,64 @@ def extract_series(title: str | None, brand: str | None) -> str | None:
     return None
 
 
+# ---- 型号抽取（2026-12-17 升级：方案原文要求「品牌与型号」，原先只到系列）----
+# 京东标题里的型号是"厂商内部代号"，形态高度规律但各家写法不同：
+#   联想  拯救者Y7000P / R7000 / 小新Pro16 / ThinkPad X1 Carbon
+#   华硕  天选4 / 无畏Pro15 / ROG幻16
+#   惠普  暗影精灵9 / 星14
+#   戴尔  XPS13 / 灵越14
+#   苹果  MacBook Air M3 / MacBook Pro 14
+# 抽法：先定位**系列词之后**的那一段，再从中取「字母+数字」组合。
+# 为什么必须限定在系列词之后：标题前面常带促销词（"2024新款""官方旗舰"），
+# 全串搜字母数字会抓到"2024""16G"这类噪声，型号就废了。
+_MODEL_AFTER_SERIES = re.compile(
+    r"(?:%s)\s*([A-Za-z]{0,6}\s?\d{1,4}[A-Za-z]{0,3})" % "|".join(
+        re.escape(s) for s in _SERIES))
+# 苹果这类没有"系列词+数字"结构的，型号就是机型名本身
+_MODEL_APPLE = re.compile(r"(MacBook\s?(?:Air|Pro))(?:\s?(\d{2}))?", re.I)
+
+
+def extract_model(title: str | None, brand: str | None,
+                  series: str | None) -> str | None:
+    """从标题抽型号（厂商内部代号）。抽不到返回 None，不猜。
+
+    这是"品牌与型号"里的型号部分：品牌回答"哪家"，系列回答"哪条产品线"，
+    型号回答"具体哪一款"。三者合起来才能做「同系列不同型号的价差」分析——
+    例如拯救者 Y7000P 与 R7000 同为联想游戏本，价差能到 1500 元。
+
+    为什么用规则而不是 LLM：型号是强规律字符串（字母+数字），
+    正则的准确率在实测标题上高于通用模型，且不引入网络依赖与费用。
+    方案原文说"可以利用大语言模型"，是可选增强，不是必需——
+    本函数就是它的确定性替代，二者输出同一组字段（brand/series/model）。
+    """
+    if not isinstance(title, str) or not title:
+        return None
+    # 入参可能来自 DataFrame 的缺失值（NaN / pandas.NA），直接比较会抛
+    # "boolean value of NA is ambiguous"，所以先归一到 str 或 None。
+    brand = brand if isinstance(brand, str) and brand else None
+    series = series if isinstance(series, str) and series else None
+
+    # 苹果单独处理：MacBook Air/Pro + 尺寸，没有"系列词+数字"结构
+    if brand == "苹果":
+        m = _MODEL_APPLE.search(title)
+        if m:
+            return (m.group(1).replace(" ", "") +
+                    (f" {m.group(2)}" if m.group(2) else ""))
+        return None
+
+    if not series:
+        return None
+
+    m = _MODEL_AFTER_SERIES.search(title)
+    if not m:
+        return None
+    cand = re.sub(r"\s+", "", m.group(1))
+    # 纯数字且位数过少（如 "16"）多半是容量/尺寸，不是型号
+    if cand.isdigit() and len(cand) < 3:
+        return None
+    return cand
+
+
 def extract_spec(title: str | None) -> dict:
     """从标题抽 CPU / 内存 / 硬盘 / 屏幕。抽不到就 None，不做猜测。
 
@@ -224,7 +282,7 @@ def extract_spec(title: str | None) -> dict:
 
 def clean(rows: list[dict]) -> tuple[pd.DataFrame, dict]:
     report = {"raw": len(rows), "drop_no_title": 0, "drop_no_price": 0,
-              "drop_out_of_range": 0, "drop_dup_sku": 0, "no_brand": 0}
+              "drop_out_of_range": 0, "drop_dup_sku": 0, "no_brand": 0, "no_model": 0}
 
     df = pd.DataFrame(rows)
     if df.empty:
@@ -266,6 +324,10 @@ def clean(rows: list[dict]) -> tuple[pd.DataFrame, dict]:
     df["brand"] = df["title"].map(extract_brand)
     report["no_brand"] = int(df["brand"].isna().sum())
     df["series"] = [extract_series(t, b) for t, b in zip(df["title"], df["brand"])]
+    # 型号（2026-12-17 升级）：方案原文要求「品牌与型号」，此前只到系列
+    df["model"] = [extract_model(t, b, s) for t, b, s in
+                   zip(df["title"], df["brand"], df["series"])]
+    report["no_model"] = int(df["model"].isna().sum())
     specs = df["title"].map(extract_spec)
     for col in ("cpu", "ram_gb", "ssd_gb", "screen_in"):
         df[col] = [s[col] for s in specs]
@@ -286,7 +348,7 @@ def clean(rows: list[dict]) -> tuple[pd.DataFrame, dict]:
     df["price"] = df["price"].round(2)
     report["clean"] = len(df)
     keep = ["keyword", "page", "sku", "title", "price", "shop", "condition",
-            "heat", "heat_kind", "brand", "series", "cpu", "ram_gb", "ssd_gb",
+            "heat", "heat_kind", "brand", "series", "model", "cpu", "ram_gb", "ssd_gb",
             "screen_in", "href"]
     keep = [c for c in keep if c in df.columns]
     return df[keep].reset_index(drop=True), report

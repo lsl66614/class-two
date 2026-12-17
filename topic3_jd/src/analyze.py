@@ -156,3 +156,88 @@ def render_price_trend(price_trend) -> str:
             tooltip_opts=opts.TooltipOpts(trigger="axis"))
     )
     return _write(line, "price_trend.html")
+
+
+def render_model_bar(by_model, top: int = 15) -> str:
+    """具体型号的均价排行（2026-12-17 新增）。
+
+    系列（拯救者）是产品线，型号（Y7000P）才是买家真正下单的那一款。
+    方案原文要求「品牌与型号」，这张图就是型号维度的交付物。
+    横向柱：型号名长，竖排标签会挤成一团；横向时标签水平可读。
+    """
+    if by_model is None or by_model.empty:
+        return ""
+    df = by_model.sort_values("均价", ascending=False).head(top).iloc[::-1]
+    labels = []
+    for _, r in df.iterrows():
+        series = r["系列"] if isinstance(r["系列"], str) else ""
+        labels.append(f"{r['品牌']} {series} {r['型号']}".replace("  ", " "))
+    bar = (
+        Bar(init_opts=opts.InitOpts(width="1000px", height=max(420, 28 * len(df) + 120)))
+        .add_xaxis(labels)
+        .add_yaxis("均价（元）", df["均价"].astype(int).tolist(),
+                   label_opts=opts.LabelOpts(position="right"))
+        .reversal_axis()
+        .set_global_opts(
+            title_opts=opts.TitleOpts(
+                title=f"型号均价 TOP{len(df)}",
+                subtitle="仅统计全新、同型号在售数≥2 的商品"),
+            xaxis_opts=opts.AxisOpts(name="元"),
+            yaxis_opts=opts.AxisOpts(
+                axislabel_opts=opts.LabelOpts(font_size=11)),
+            tooltip_opts=opts.TooltipOpts(trigger="axis"))
+    )
+    return _write(bar, "model_bar.html")
+
+
+def render_series_spread(series_spread, top: int = 12) -> str:
+    """同系列内的价格跨度：最贵型号减最便宜型号。
+
+    这张图回答「同一产品线内部的价格分层有多宽」。价差越大，说明该系列
+    靠配置拉开档位（买的时候必须看型号）；价差越小，说明该系列是单一配置。
+    """
+    if series_spread is None or series_spread.empty:
+        return ""
+    df = series_spread.head(top)
+    labels = [f"{r['品牌']} {r['系列']}" for _, r in df.iterrows()]
+    bar = (
+        Bar(init_opts=opts.InitOpts(width="1000px", height="440px"))
+        .add_xaxis(labels)
+        .add_yaxis("最低价", df["最低"].astype(int).tolist(), stack="价差")
+        .add_yaxis("价差", df["价差"].astype(int).tolist(), stack="价差")
+        .set_global_opts(
+            title_opts=opts.TitleOpts(
+                title="同系列内价格跨度 TOP",
+                subtitle="柱体总高=最高价；下段=最低价，上段=价差；仅全新"),
+            yaxis_opts=opts.AxisOpts(name="元"),
+            xaxis_opts=opts.AxisOpts(axislabel_opts=opts.LabelOpts(rotate=30)),
+            tooltip_opts=opts.TooltipOpts(trigger="axis"))
+    )
+    return _write(bar, "series_spread.html")
+
+
+def render_keyword_bar(by_keyword) -> str:
+    """不同关键词的均价对比（2026-12-17 新增）。
+
+    扩到两个关键词后才有意义：笔记本电脑（泛）与游戏本（细分）的均价差，
+    直接量化「细分品类溢价」。只有一个关键词时返回空串。
+    """
+    if by_keyword is None or len(by_keyword) < 2:
+        return ""
+    bar = (
+        Bar(init_opts=opts.InitOpts(width="880px", height="420px"))
+        .add_xaxis(by_keyword["关键词"].tolist())
+        .add_yaxis("均价（元）", by_keyword["均价"].astype(int).tolist())
+        .add_yaxis("最低价", by_keyword["最低"].astype(int).tolist(),
+                   label_opts=opts.LabelOpts(is_show=False))
+        .add_yaxis("最高价", by_keyword["最高"].astype(int).tolist(),
+                   label_opts=opts.LabelOpts(is_show=False))
+        .set_global_opts(
+            title_opts=opts.TitleOpts(
+                title="关键词均价对比",
+                subtitle="同一平台、同一次采集；仅统计全新"),
+            yaxis_opts=opts.AxisOpts(name="元"),
+            xaxis_opts=opts.AxisOpts(name="搜索关键词"),
+            tooltip_opts=opts.TooltipOpts(trigger="axis"))
+    )
+    return _write(bar, "keyword_bar.html")

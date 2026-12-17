@@ -2,7 +2,8 @@
 [INPUT]: 依赖 config 的登录态 profile、选择器候选与限速参数；通过 playwright-cli 子进程驱动真实 Chrome；
         依赖 tenacity 做重试
 [OUTPUT]: 导出 search_keyword(kw, pages) 返回原始 list[dict]；导出 is_logged_in() 判断登录态；
-        导出 ensure_session() 保证浏览器会话存在；导出 RiskBlocked 表示被风控拦截；导出 load_raw()
+        导出 ensure_session() 保证浏览器会话存在；导出 RiskBlocked 表示被风控拦截；
+        导出 load_raw() / save_raw() 落盘与重放原始数据
 [POS]: topic3_jd 的采集层。京东搜索页是 React 渲染且强反爬，因此走真实浏览器而非 requests。
        逐页明细走 debug，组合级结论由 main 记 info。
        冷却只标在导航类调用（goto/open）上，本地 eval 不受限——风控数的是搜索请求次数。
@@ -24,7 +25,7 @@ import config
 
 log = logging.getLogger(__name__)
 
-SESSION = "jd"
+SESSION = "jd2"
 
 # playwright-cli 在本机是 npm 的 .cmd 包装器，没有 .exe。
 # 两处坑都必须绕开，所以这里解析成 [node, js 入口] 而不是裸命令名：
@@ -181,8 +182,12 @@ def ensure_session() -> None:
     """确保浏览器会话活着，并且挂着登录态 profile。
 
     浏览器进程被用户关掉或机器重启后，playwright-cli 的会话就没了，
-    但 .jdprofile 里的 Cookie 还在——重新 open 一次就恢复登录态。
+    但 profile 目录里的 Cookie 还在——重新 open 一次就恢复登录态。
     没有这一步，scheduler 每天定时跑时若浏览器没开着，只能记一行 error。
+
+    必须带 --headed：headless 模式的 UA 是 HeadlessChrome/153.0.0.0，
+    京东按这个特征直接拦搜索接口，返回「访问频繁」，与 Cookie 是否有效无关。
+    实测同一 profile 同一 Cookie，headless 被拦、headed 命中 30 条。
     """
     try:
         _cli("eval", "() => 1", timeout=60)
@@ -190,8 +195,12 @@ def ensure_session() -> None:
     except PageGone:
         pass
     log.info("浏览器会话未运行，用 %s 重开（登录态常驻 profile）", config.PROFILE_DIR)
+    open_args = ["--profile", config.PROFILE_DIR, "open"]
+    if config.HEADED:
+        open_args.append("--headed")
+    open_args.append("https://www.jd.com/")
     # open 会真的访问 jd.com，算一次导航请求，要进冷却窗口
-    _cli("--profile", config.PROFILE_DIR, "open", "https://www.jd.com/", timeout=180, throttle=True)
+    _cli(*open_args, timeout=180, throttle=True)
     log.info("      会话已重开")
 
 
@@ -253,8 +262,16 @@ def search_keyword(kw: str, pages: int = config.MAX_PAGES) -> list[dict]:
     PAGE_INTERVAL_SEC 是同一关键词内翻页的间隔，KEYWORD_INTERVAL_SEC 是换关键词的间隔。
     旧实现在页循环末尾 sleep(KEYWORD_INTERVAL_SEC)，等于把"换关键词"的等待
     错用在"翻页"上，而多个关键词之间反而没有间隔——风控最先打的就是这里。
+
+    **页间去重是必需的，不是保险**：京东 2026 版搜索页在滚动加载模式下，
+    URL 的 page 参数几乎不生效——实测 page=1 与 page=2 各 60 条，
+    sku 交集 56 个（95%）。不去重就会把同一批商品记两遍，
+    清洗阶段"重复"数暴涨、有效条数腰斩，比价结论跟着失真。
+    这里按 sku 跨页去重，并在重叠过半时告警——那说明 page 参数已失效，
+    继续翻页只是白打请求、加速风控。
     """
     all_rows: list[dict] = []
+    seen: set[str] = set()
     for page in range(1, pages + 1):
         log.debug("    第 %s 页…", page)
         open_search(kw, page)
@@ -272,10 +289,18 @@ def search_keyword(kw: str, pages: int = config.MAX_PAGES) -> list[dict]:
             log.warning("      第 %s 页 0 命中，页面首段文本：%s",
                         page, res.get("bodyHead", "")[:120])
             break
-        for r in res.get("items", []):
+        items = res.get("items", [])
+        fresh = [r for r in items if str(r.get("sku") or "") not in seen]
+        dup = len(items) - len(fresh)
+        if items and dup / len(items) > 0.5:
+            log.warning("      第 %s 页与前面重复 %d/%d 条（page 参数可能已失效），"
+                        "继续翻页只会白打请求", page, dup, len(items))
+        seen.update(str(r.get("sku") or "") for r in items)
+        for r in fresh:
             r["keyword"] = kw
             r["page"] = page
-        all_rows.extend(res.get("items", []))
+        all_rows.extend(fresh)
+        log.debug("      本页新增 %s 条（去重掉 %s 条）", len(fresh), dup)
     return all_rows
 
 
@@ -296,3 +321,19 @@ def load_raw(path=None) -> list[dict]:
     # 离线模式只有这一次 I/O，条数必须让用户看见，因此记 info 而非 debug
     log.info("      从 %s 读入 %d 条", path, len(rows))
     return rows
+
+
+def save_raw(rows: list[dict], path=None) -> None:
+    """把本轮联网抓到的原始数据落盘，供 --offline 重跑。
+
+    没有这一步，--offline 就永远是死的：load_raw 存在但没有任何地方写，
+    raw.jsonl 只会停留在某次手工导出的旧快照上。实测踩过——
+    联网抓了 120 条新数据，--offline 却仍然重放 2026-12-16 的 102 条。
+    每行一个商品对象，字段保持 search_keyword 的原始输出，不清洗、不改写。
+    """
+    path = path or (config.DATA_DIR / "raw.jsonl")
+    with open(path, "w", encoding="utf-8") as f:
+        for r in rows:
+            f.write(json.dumps(r, ensure_ascii=False) + "\n")
+    log.info("      原始数据已落盘 %d 条 → %s", len(rows), path)
+

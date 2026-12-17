@@ -100,6 +100,9 @@ def run_once(keywords=None, pages: int = config.MAX_PAGES, offline: bool = False
             all_rows.extend(rows)
             log.info("    小计 %d 条", len(rows))
 
+        # 落盘后才能 --offline 重放本轮数据；不写这一步，--offline 永远是死的
+        fetcher.save_raw(all_rows)
+
     log.info("[2/4] 清洗（原始 %d 条）", len(all_rows))
     df, report = clean.clean(all_rows)
     log.info("      有效 %d 条；无标题 %d、无价格 %d、越界 %d、重复 %d；无品牌 %d",
@@ -126,6 +129,9 @@ def run_once(keywords=None, pages: int = config.MAX_PAGES, offline: bool = False
         "ram_pie": analyze.render_ram_pie(stats["items"]),
         "value_top": analyze.render_value_top(stats["items"]),
         "price_trend": analyze.render_price_trend(stats["price_trend"]),
+        "model_bar": analyze.render_model_bar(stats["by_model"]),
+        "series_spread": analyze.render_series_spread(stats["series_spread"]),
+        "keyword_bar": analyze.render_keyword_bar(stats["by_keyword"]),
     }
     for k, v in charts.items():
         log.info("      %s: %s", k, v or "（数据不足，跳过）")
@@ -148,6 +154,9 @@ def run_once(keywords=None, pages: int = config.MAX_PAGES, offline: bool = False
         "by_brand": stats["by_brand"].to_dict("records"),
         "by_series": stats["by_series"].to_dict("records"),
         "by_cpu": stats["by_cpu"].to_dict("records"),
+        "by_model": stats["by_model"].to_dict("records"),
+        "series_spread": stats["series_spread"].to_dict("records"),
+        "by_keyword": stats["by_keyword"].to_dict("records"),
         "by_condition": stats["by_condition"].to_dict("records"),
         "price_trend": stats["price_trend"].to_dict("records"),
         "item_count": int(len(stats["items"])),

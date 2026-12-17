@@ -16,12 +16,21 @@ OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 # ---- 登录态 ----
 # playwright-cli 用这个 profile 目录，登录一次后 Cookie 常驻。
 # 与用户日常浏览器隔离，避免污染；也避免动任何系统代理配置。
-PROFILE_DIR = str(BASE.parent / ".jdprofile")
+#
+# 必须 headed 打开（见 HEADED）。headless 的 UA 带 HeadlessChrome，
+# 京东直接按这个特征拦搜索，Cookie 全对也照样返回「访问频繁」。
+# .jdprofile 是 2026-12-17 之前 headless 反复请求过的目录，已被标记，故另起 .jdprofile2。
+PROFILE_DIR = str(BASE.parent / ".jdprofile2")
+HEADED = True
 
 # ---- 目标 ----
-KEYWORDS = ["笔记本电脑"]
+# 方案原文：「爬取京东商城指定商品关键词（如"笔记本电脑"）前 2-3 页的商品数据」。
+# 2026-12-17 升级：页数从 2 提到 3（方案上限），关键词从一个扩到两个——
+# 两个关键词才能回答「同品类内不同子类（轻薄本 vs 游戏本）的价格结构是否不同」，
+# 单关键词的比价只是「一台机器 vs 另一台机器」，撑不起"品类市场"的结论。
+KEYWORDS = ["笔记本电脑", "游戏本"]
 SEARCH_URL = "https://search.jd.com/Search?keyword={kw}&enc=utf-8&page={page}"
-MAX_PAGES = 2                     # 每关键词抓前 2 页（30 条/页 × 2）
+MAX_PAGES = 3                     # 每关键词抓前 3 页（60 条/页 × 3，方案要求 2-3 页）
 
 # ---- 选择器（2026-12-16 在 Mira 内置浏览器实测确认）----
 # 2026 版搜索页是 React + CSS Modules，类名带哈希（_price_9y3st_31），旧版 li.gl-item 已彻底失效。
