@@ -11,7 +11,7 @@ h2 { font-size: 18px; color: #2b6cb0; margin-top: 28px; border-left: 4px solid #
 h3 { font-size: 15px; color: #2c5282; margin-top: 20px; }
 p { margin: 6px 0; }
 code { background: #f1f5f9; padding: 1px 5px; border-radius: 3px; font-family: "Cascadia Code", Consolas, monospace; font-size: 13px; }
-pre { background: #1a202c; color: #e2e8f0; padding: 12px 16px; border-radius: 6px; overflow-x: auto; font-size: 12.5px; line-height: 1.5; }
+pre { background: #1a202c; color: #e2e8f0; padding: 12px 16px; border-radius: 6px; white-space: pre-wrap; overflow-wrap: break-word; font-size: 12.5px; line-height: 1.5; }
 pre code { background: none; color: inherit; padding: 0; }
 table { border-collapse: collapse; width: 100%; margin: 10px 0; font-size: 13px; }
 th, td { border: 1px solid #cbd5e0; padding: 6px 10px; text-align: left; vertical-align: top; }
@@ -197,7 +197,7 @@ hr { border: none; border-top: 1px solid #cbd5e0; margin: 16px 0; }
 
 
 <h2>实战教程附录：从零手写课题一</h2>
-<p style="color:#4a5568;">以下七篇是写这份总结时同步产出的教学讲解，按「能自己动手」的顺序拆解课题一的完整实现，覆盖第 0 步到第 8 步。
+<p style="color:#4a5568;">以下九篇是写这份总结时同步产出的教学讲解。前七篇按「能自己动手」的顺序拆解课题一的完整实现，覆盖第 0 步到第 8 步；（八）（九）两篇讲课题二、三——范式与课题一同构，只讲各自的差异点。
 每一篇都可以单独读，也建议按顺序读——第 0 步（两次 curl 试出接口）是后面所有内容的前提。
 <strong>每篇结尾都有「自己动手」小节：2-4 条验证命令 + 一个"改坏再修好"的小练习。</strong>读完不练，等于没读。</p>
 <table><thead><tr><th>篇</th><th>讲哪一步</th><th>核心问题</th></tr></thead><tbody>
@@ -208,6 +208,8 @@ hr { border: none; border-top: 1px solid #cbd5e0; margin: 16px 0; }
 <tr><td>（五）</td><td>第 6 步</td><td>业务规则：12 条阈值、扣分权重、<code>hit</code> 机制</td></tr>
 <tr><td>（六）</td><td>第 7 步</td><td>定时调度：cron 触发器、misfire_grace_time</td></tr>
 <tr><td>（七）</td><td>第 8 步</td><td>完整跑一遍 + result.json 逐字段 + 怎么变成报告</td></tr>
+<tr><td>（八）</td><td>课题二</td><td>组合展开绕登录墙、503 配额预算分轮、断点续抓、斤→公斤与产地拆分</td></tr>
+<tr><td>（九）</td><td>课题三</td><td>登录态浏览器采集、React 页面扛改版选择器、品牌/成色/容量字段归一</td></tr>
 </tbody></table>
 <div class="tut"><h3 class="tut-title">实战教程（一）：从零手写课题一 —— 第 0 步到第 3 步</h3><p class="tut-desc">把项目拆成「抓 → 洗 → 存 → 画 → 说」五件事，每做完一件立刻验证。第 0 步先用两次 curl 试出「页面被 WAF 拦、接口能走通」这条技术路线。</p><p>下面把第一个项目（天气）按「你自己能动手」的顺序拆开。整个项目只做五件事：<strong>抓 → 洗 → 存 → 画 → 说</strong>。每做完一件都能立刻验证，不必等全部写完再运行；初学者最常见的失败就是一口气写完六个文件，然后不知道报错出在哪一步。</p>
 
@@ -1536,6 +1538,177 @@ dir ..\output\assets</code></pre>
 </ol></div>
 <p><strong>第 8 步结束。至此课题一的 0-8 步全部讲完。</strong></p>
 </div>
+
+
+<div class="tut"><h3 class="tut-title">实战教程（八）：课题二怎么做 —— 组合展开、预算分轮与断点续抓</h3><p class="tut-desc">课题二的分层与课题一完全同构，差异全在采集层：登录墙、503 配额、「品种 × 省份」组合展开。这一篇只讲和课题一不一样的地方，范式（抓→洗→存→画→说）请回教程（一）。</p>
+
+<h3>〇、和课题一比，难在哪</h3>
+<p>课题一打的是气象局公开 API，返回 JSON，难点在「找对接口」。课题二抓的是惠农网的 HTML 行情页，难点换成三件事：</p>
+<table><thead><tr><th>障碍</th><th>表现</th><th>应对</th></tr></thead><tbody>
+<tr><td>登录墙</td><td>每个筛选组合只能免费看 5 页，第 6 页起弹「继续浏览，请登录」</td><td>不翻第 6 页，用组合展开扩大样本（见下）</td></tr>
+<tr><td>503 配额</td><td>滑动窗口内约 10 个请求，超了整窗 503，冷却 600 秒才恢复</td><td>自己数着打：每轮预算 9 个请求，用完主动冷却</td></tr>
+<tr><td>样本太小</td><td>单一口径 5 页 = 最多 75 条，撑不起「地域差异」分析</td><td>遍历「品种 × 省份」组合，每个组合独立 5 页额度</td></tr>
+</tbody></table>
+<div class="warn">先说清一件事：<strong>登录态不能突破第 6 页</strong>。实测内置浏览器已登录，第 6 页照样弹墙——这是平台的展示上限，不是权限问题。所以扩大样本的正确路径只有组合展开，任何「想办法翻第 6 页」的尝试都是死路。</div>
+
+<h3>一、组合展开：把「翻更多页」换成「换更多筛」</h3>
+<p>惠农网的行情列表 URL 是这样构成的：</p>
+<pre><code>/hangqing/cdlist-2001636-1035-0-15-0-1/
+= 苹果 / 红富士 / 山东 / 第 1 页</code></pre>
+<p>URL 里紧跟品类 ID 的<strong>第 2 段是品种 ID</strong>（1035=红富士），页码在最后一段；省份 ID=0 表示全国。组合一换（换品种或换省），免费额度就刷新。</p>
+<p>关键观察：<strong>每个筛选组合有自己独立的 5 页免费额度与独立的声明总数</strong>。苹果有 31 个品种（红富士、嘎啦、青苹果…），省份 ID 可以指定全国或某省。组合一换，额度就刷新——31 个品种 × 全国 = 31 个组合 × 最多 75 条，样本量是单一口径的 31 倍，而且<strong>每一页都在登录墙之内</strong>，这不是绕过限制，是把平台给的免费额度用满。</p>
+<p>组合展开在 <code>main.expand_combos()</code>（main.py:73）：品种清单 × 省份清单做笛卡尔积，省份数组用 <code>sorted(key=lambda p: (p != "全国", ...))</code> 把「全国」排最前——先拿全国口径打底，再抓分省数据，中途被配额打断时最重要的全国口径已经入库了。</p>
+<div class="practice"><h3>自己动手</h3>
+<ol>
+<li><strong>看组合清单</strong>：<code>cd topic2_market/src &amp;&amp; ../../.venv/Scripts/python.exe main.py --dry-run</code>——打印全部组合与 URL，不联网。数一数 31 品种 × 8 省份是多少个组合，每个组合 URL 第 2、3 段的 ID 对不对。</li>
+<li><strong>亲手撞一次墙</strong>：把 URL 里页码改成 6 直接 curl，看返回的 HTML 里 <code>li.market-list-item</code> 是不是 0 条、弹窗文案是什么。</li>
+</ol></div>
+
+<h3>二、三种停止原因：不是错误，是信号</h3>
+<p>课题一的采集失败只有「网络错了」一种。课题二把「停下来」分成三种，各自抛专用异常（fetcher.py 顶部）：</p>
+<table><thead><tr><th>异常</th><th>含义</th><th>调用方该怎么办</th></tr></thead><tbody>
+<tr><td><code>LoginWall</code></td><td>正常翻到第 6 页，撞展示上限</td><td>正常收尾这个组合，继续下一个</td></tr>
+<tr><td><code>RateLimited</code></td><td>503，滑动窗口配额用尽</td><td><strong>整轮停下</strong>，冷却 600s 再续抓</td></tr>
+<tr><td><code>BudgetExhausted</code></td><td>本轮 9 个请求预算自己用完了</td><td>主动冷却，比撞 503 便宜</td></tr>
+</tbody></table>
+<p>这三个异常都列在 tenacity 的 <code>retry_if_not_exception_type</code> 里——<strong>不重试</strong>。登录墙重试一万次还是墙；503 重试只会让封禁窗口重新计时；预算用尽再试必然再抛。旧实现踩过这个坑：503 后 <code>sleep(45)</code> 再 <code>raise_for_status</code>，tenacity 又试 3 次，每次都撞 503，把 10 分钟的封禁拖得更长。</p>
+<p>还有个判定细节值得单独说：<strong>登录墙怎么判</strong>。正常页也带同一个 <code>div.m-dialog</code> 节点，只是 <code>display:none</code> 藏着。所以 <code>is_login_wall()</code> 必须三条同时成立：列表 0 条 + 弹窗可见（无 display:none）+ 文案是「继续浏览，请登录」。只查节点存在，会把每个正常页都误判成墙。</p>
+
+<h3>三、预算分轮：与其撞墙，不如数着打</h3>
+<p>实测（<code>.probe/probe_quota.py</code>）结论：冷却 600s 后，10s 间隔连打 10 个全 200，第 11 个 503；冷却 150s 不够，600s 才完全恢复。这说明 503 不是瞬时速率限制，是<strong>滑动窗口内的请求计数</strong>——10 秒间隔只是消耗配额的快慢，决定成败的是「一个窗口内打几个」。</p>
+<p>所以 fetcher 里放了一个模块级计数器：</p>
+<pre><code>_budget = {"used": 0, "limit": config.REQUEST_BUDGET}   # REQUEST_BUDGET = 9，主动留 1 个余量
+
+def reset_budget(limit=None):   # 每轮冷却结束后由 main 调用
+    _budget["used"] = 0
+    if limit is not None:
+        _budget["limit"] = limit
+
+def budget_left():
+    return max(0, _budget["limit"] - _budget["used"])</code></pre>
+<p><code>_get_html()</code> 每次请求先查预算，用完抛 <code>BudgetExhausted</code>。9 而不是 10 是主动留余量——万一哪里多打了一个，也不至于把自己送进 600 秒的冷却。</p>
+
+<h3>四、断点续抓：整轮代码里最容易写错的一段</h3>
+<p>31 品种 × 8 省份 = 248 个组合，每组合最多 5 页，总请求数远超一个窗口的 10 个配额。所以采集必须分轮：<strong>每轮打满 9 个预算 → 冷却 600s → 开下一轮</strong>。这带来一个新问题：红富士这个组合抓到第 3 页被预算打断，第 2 轮重启后如果从第 1 页重抓，前 2 页的配额就白花了。</p>
+<p>所以 <code>run_once()</code>（main.py:105）维护一张断点表：</p>
+<pre><code>resume = {}                    # 组合索引 i → 下次从第几页开始
+...
+while i &lt; len(combos):
+    if fetcher.budget_left() &lt;= 0:      # 预算用尽：冷却、清零、轮号 +1
+        time.sleep(cooldown); fetcher.reset_budget(budget); round_no += 1
+        continue                        # 注意：不开新组合，先把被打断的续完
+    ...
+    res = fetcher.crawl(..., start_page=resume.get(i, 1))
+    if res["stop_reason"] in ("rate_limited", "network_error"):
+        resume[i] = max(1, res["pages"] + 1)   # 记断点
+        time.sleep(cooldown)                    # 不冷却就 continue 会立刻撞下一个 503
+        fetcher.reset_budget(budget)
+        continue
+    resume.pop(i, None); i += 1          # 这个组合完事了，才前进到下一个</code></pre>
+<p>三处细节：</p>
+<ul>
+<li><code>continue</code> 不推进 <code>i</code>——被打断的组合下一轮要<strong>先续完</strong>，才轮到新的组合；</li>
+<li>续抓的产出要<strong>并进同一条组合记录</strong>（<code>prev["got"] += len(res["rows"])</code>），报告里仍是一个组合，不是两条；</li>
+<li>网络抖动和 503 分开处理：网络错误冷却 <code>min(120, cooldown)</code> 短等即可，503 必须等满 600s。实测「不冷却就 continue」会连撞三次 503，每次都让封禁窗口重新计时，越重试越久。</li>
+</ul>
+<p>跑完后 <code>result.json</code> 的 <code>combo_summary</code> 是这轮的体检单：<code>total_combos</code>、<code>combos_with_data</code>、<code>combos_login_wall</code>（正常上限）、<code>combos_no_data</code>（该组合平台没挂报价）、<code>combos_rate_limited</code>（被配额截断，多半要再跑一轮补）、<code>rounds</code>（分了几轮）。<code>combos_rate_limited</code> 高，说明配额吃紧，别硬跑。</p>
+
+<h3>五、清洗：两个只有这个数据源才有的坑</h3>
+<p><strong>坑一：单位不归一就比不了价。</strong>行情页价格写「元/斤」，分析要「元/公斤」，换算系数 <code>JIN_TO_KG = 2.0</code>（config.py:102）。但 <code>parse_price()</code>（clean.py:55）故意<strong>不做单位白名单</strong>：「5 元/箱」也原样返回 <code>(5.0, '箱')</code>。为什么：若正则只认斤/公斤/吨，「5 元/箱」会被算成「无价格」，报告里「单位未知」永远是 0——「页面没写价」和「写了价但单位看不懂」两类原因被合并，看报告的人就分不清。归一与剔除留给 <code>clean()</code>：斤 ×2、公斤/千克/kg ×1、吨 ÷1000，其余剔除并计数。</p>
+<p><strong>坑二：产地串没有分隔符。</strong>「云南昭通市」是省名+市名连写，贪婪正则会把整串当成省名。<code>split_place()</code>（clean.py:25）不用正则猜，拿 <code>config.PROVINCES</code> 的省名表做<strong>前缀匹配</strong>，剥掉省名后再用正则拆市/县。拆不出省的报价在走势图里被排除——连「哪里的价格」都说不清的数据，混进均值只会失真。</p>
+
+<h3>六、验证</h3>
+<div class="ok">
+<ul>
+<li>38 条测试全过：<code>cd topic2_market &amp;&amp; ../.venv/Scripts/python.exe tests/test_clean.py</code>（覆盖价格解析、单位换算、产地拆分、历史表写入）</li>
+<li>数据库：快照表 276 行 + 历史表 67 行；六张图 + <code>result.json</code> 的 <code>offline_ready: true</code></li>
+<li>248 个组合跑完后 <code>combo_summary</code> 各计数对得上：<code>with_data + login_wall + no_data = total</code></li>
+</ul></div>
+
+<div class="practice"><h3>自己动手</h3>
+<ol>
+<li><strong>算一笔配额账</strong>：248 个组合 × 平均 2 页，需要约 500 个请求；每个窗口 9 个，共几轮？每轮冷却 600s，整轮跑完要多久？这就是为什么 <code>result.json</code> 里 <code>rounds</code> 是个值得看的字段。</li>
+<li><strong>改坏再修好（理解前缀匹配）</strong>：把 <code>split_place()</code> 里的前缀匹配换成 <code>re.match(r".*?省", place)</code>，跑 <code>tests/test_clean.py</code>——「云南昭通市」的省名断言会失败。改回来，测试恢复绿。</li>
+<li><strong>读一次 combo_summary</strong>：打开 <code>output/result.json</code>，回答：<code>combos_login_wall</code> 是好事还是坏事？<code>combos_rate_limited</code> &gt; 0 时下一步该做什么？</li>
+</ol></div>
+<p><strong>课题二结束。范式与课题一相同，差异（墙、配额、组合、断点）全在这一篇。</strong></p>
+</div>
+
+<div class="tut"><h3 class="tut-title">实战教程（九）：课题三怎么做 —— 登录态浏览器、前端结构适配与字段归一</h3><p class="tut-desc">课题三是进阶题：京东搜索页必须登录、前端是 React + CSS Modules、标题是自由文本。这一篇讲三件事：怎么用真实浏览器带登录态抓、选择器怎么写才扛得住改版、自由文本怎么抽成结构化字段。</p>
+
+<h3>〇、和前两个课题比，难在哪</h3>
+<table><thead><tr><th></th><th>课题一（API）</th><th>课题二（HTML）</th><th>课题三（登录 + JS 渲染）</th></tr></thead><tbody>
+<tr><td>访问方式</td><td>requests 直连</td><td>requests 直连</td><td><strong>真实浏览器 + 登录态</strong></td></tr>
+<tr><td>数据形态</td><td>JSON，键是稳定的</td><td>服务端渲染 HTML，结构较稳</td><td>JS 渲染，React + CSS Modules，<strong>类名带哈希</strong></td></tr>
+<tr><td>字段来源</td><td>接口字段，语义明确</td><td>四个 span，语义明确</td><td><strong>标题自由文本</strong>，品牌/规格/成色全靠自己抽</td></tr>
+<tr><td>风控</td><td>3 秒限速</td><td>503 配额 + 登录墙</td><td>未登录直接空页，独立 profile 也会被风控</td></tr>
+</tbody></table>
+<p>一句话：<strong>课题一的难点是「找到门」，课题三是「门里有保安，进门后房间还在重新装修」。</strong></p>
+
+<h3>一、为什么必须真浏览器 + 登录态</h3>
+<p>两个实测事实（详见课题三 CLAUDE.md「关键事实」）：</p>
+<ul>
+<li><strong>未登录必失败</strong>：requests 直连或无登录态访问，返回「京东验证」页，<code>div[data-sku]</code> 计数为 0——不是网络问题，是风控把机器人挡在门外；</li>
+<li><strong>独立 profile 也会被风控</strong>：playwright-cli 自己的 profile 访问 <code>www.jd.com</code> 首页都返回「内容太火爆了」。能用的登录态来自真实浏览器（Mira 内置浏览器已登录的会话）。</li>
+</ul>
+<p>所以 <code>main.run_once()</code>（main.py:67）在联网采集前先做第 0 步：</p>
+<pre><code>log.info("[0/4] 检查登录态")
+if not fetcher.is_logged_in():
+    raise SystemExit("未检测到京东登录态。请先在内置浏览器里登录，"
+                     "否则搜索页会返回「访问频繁」空页。")</code></pre>
+<p><code>is_logged_in()</code>（fetcher.py:100 附近）的判据是页面上有「我的订单」且<strong>不</strong>出现「你好，请登录」——两个条件缺一不可，只查前者会被登录页上的导航栏骗过。检测失败直接退出并说清怎么修，比带着空数据往下跑好得多。</p>
+
+<h3>二、驱动方式：子进程调 playwright-cli</h3>
+<p>采集层不起常驻浏览器，而是把 <code>playwright-cli</code> 当命令行工具用：每条命令开子进程、拿 stdout、解析回 JSON。三个工程细节：</p>
+<ul>
+<li><strong>.cmd 包装器问题</strong>：playwright-cli 在本机是 npm 的 <code>.cmd</code> 包装器，没有 .exe。<code>subprocess.run</code> 不走 shell、不按 PATHEXT 补全，直接传裸命令名抛 <code>FileNotFoundError: [WinError 2]</code>。所以模块加载时就解析：<code>_CLI = shutil.which("playwright-cli")</code>（fetcher.py:29）。</li>
+<li><strong>结果解析</strong>：playwright-cli 的输出是「### Result」标记 + JSON 本体，<code>_eval_json()</code> 负责剥掉包装、去掉可能的 ```json 围栏、<code>json.loads</code>。解析失败返回 None 而不是抛异常——上层按「0 命中」处理。</li>
+<li><strong>会话失效单独一类</strong>：profile 被关、进程被杀时，报错里含 "No such session" / "Target closed"，抛 <code>PageGone</code> 且<strong>不重试</strong>——重试一万次也是没，必须让人重开浏览器。</li>
+</ul>
+<p>懒加载靠滚动触发：<code>scroll_to_load()</code> 分步滚到底再回顶，每步等 <code>SCROLL_WAIT_MS</code>。不滚就抽，拿到的是前几屏的商品——价格分布会系统性偏向排在前面的爆款。</p>
+
+<h3>三、选择器：扛改版写法</h3>
+<p>旧版京东列表的选择器全部失效（<code>li.gl-item</code> 等，命中 0）。新版是 React + CSS Modules，类名长这样：<code>_price_9y3st_31</code>——中间的哈希每次发版都会变。选择器必须遵守两条纪律：</p>
+<ul>
+<li><strong>锚点用属性不类名</strong>：商品卡片唯一稳定锚点是 <code>div[data-sku]</code>，每页命中 60 个；</li>
+<li><strong>类名只写前缀</strong>：<code>[class*="_price_"]</code> 而不是 <code>._price_9y3st_31</code>。哈希变了代码不用动。</li>
+</ul>
+<p>页面里另一类坑：<strong>卡片里有很多 [title] 属性</strong>（「5万+条评价」也是 title）。商品名的取法是「取最长」——评价文案短，标题长，天然区分。价格正则要同时吃两种格式：<code>¥7436.65</code> 带小数、<code>¥7428</code> 不带，<code>(\d+)(?:\.(\d+))?</code> 一次吃下。</p>
+
+<h3>四、字段归一：标题是自由文本，规则要敢写死</h3>
+<p>API 给的字段语义明确，京东卡片只给你一串标题：「联想拯救者Y7000P 16G 1T RTX4060 15.6英寸 全面屏游戏本」。品牌、系列、内存、硬盘、成色全要从这串文本里抽。三个代表性处理：</p>
+<p><strong>1. 品牌归一：别名表 + 长词优先。</strong>「拯救者」「小新」「ThinkPad」是联想的<strong>系列</strong>不是厂商。若按最长词匹配品牌，会得到「拯救者 37 款」盖过「联想 29 款」的荒唐结果。处理是两级（clean.py:18 起）：</p>
+<pre><code>_BRAND_ALIAS = {"联想": ["联想", "Lenovo", "ThinkPad", "小新", "拯救者", ...],
+                "苹果": ["苹果", "Apple", "MacBook", ...], ...}
+# 别名按长度降序排，保证 "机械革命" 先于 "机械"、"MacBook" 先于 "mac"
+_BRAND_LOOKUP = sorted((...), key=lambda p: len(p[0]), reverse=True)</code></pre>
+<p>命中别名后映射回厂商；再过一遍 <code>_SERIES_OWNER</code> 校验系列归属，防止「战神」这类通用词被误挂到不相干的厂商。归一后：联想 69 款、苹果 11 款——这才是能写进报告的口径。</p>
+<p><strong>2. 成色分离：二手混排不处理，均价全失真。</strong>102 条里 29 条是二手（28%），二手均价 2019、全新 5326，<strong>差 2.6 倍</strong>。<code>parse_condition()</code>（clean.py:82）从标题与店铺名识别成色；品牌/系列/CPU 三个聚合<strong>只统计全新</strong>，成色对比单独出 <code>by_condition</code>。这条不守，品牌均价柱状图直接没法看。</p>
+<p><strong>3. 容量归属：没有关键词就按档位。</strong>标题里「16G 1T」「16GB+512GB」都不写「内存/固态」字样。找关键词不可靠，可靠的是真实档位不重叠：内存只有 4/8/16/24/32/64 GB，硬盘只有 256/512/1024/2048 GB。<code>extract_spec()</code>（clean.py:191）把所有容量 token 统一折算成 GB，按 <code>4~128 → 内存，128~8192 → 硬盘</code>归属。抽不到就 None，绝不猜。</p>
+<p>热度字段还有个口径问题：同一张卡片上可能是「5万+条评价」「已售20万+」「400+人种草」三种之一，可信度不同。<code>parse_heat()</code>（clean.py:134）返回 <code>(数值, 口径)</code> 两元组，库里存 <code>heat</code> + <code>heat_kind</code> 两列；散点图副标题写明「优先取评价数，缺失时退回销量」——口径不写明，纵轴含义就是假的。</p>
+
+<h3>五、可视化：对数轴与散点图的坑</h3>
+<p>热度是长尾分布：中位数 1 万、最高 100 万，跨两个数量级。线性轴下 90% 的点挤在底部一条线上，图等于废掉——y 轴必须 <code>type_="log"</code>。这是「先看数据分布再选轴」的直接教训。</p>
+<p>pyecharts 的 Scatter 还有个 API 坑：<code>add_xaxis</code> 必须传空列表，数据全走 <code>add_yaxis</code> 的 <code>[x, y]</code> 点对。把 x 值塞进 <code>add_xaxis</code>，echarts 会按类目轴解析，y 变成 x 的副本——图能渲染，数值全错，还不报错。</p>
+<p>性价比 TOP12（<code>render_value_top</code>，analyze.py:99）的口径也值得看：不是简单「最便宜」，而是每 GB 硬盘 + 每 GB 内存的价格排序，同价位下配置越高越靠前。口径写在图注里。</p>
+
+<h3>六、验证</h3>
+<div class="ok">
+<ul>
+<li>63 条测试全过：<code>cd topic3_jd &amp;&amp; ../.venv/Scripts/python.exe tests/test_clean.py</code>（覆盖品牌归一、成色、热度三口径、容量归属、历史表写入）</li>
+<li>数据库：jd_item 102 行 + jd_price_history 102 行；四张图 + <code>result.json</code> 的 <code>offline_ready: true</code></li>
+<li>清洗报告对得上：raw 120 = used 29 + new 73 + 各类剔除与去重</li>
+</ul></div>
+
+<div class="practice"><h3>自己动手</h3>
+<ol>
+<li><strong>验证登录态判据</strong>：在内置浏览器打开 <code>www.jd.com</code>，F12 控制台跑 <code>document.body.innerText.includes('我的订单')</code>——true 说明登录态在。再打开搜「笔记本电脑」的搜索页，数一数 <code>document.querySelectorAll('div[data-sku]').length</code> 是不是 60。</li>
+<li><strong>体会长词优先</strong>：把 <code>_BRAND_LOOKUP</code> 的排序删掉，跑 <code>tests/test_clean.py</code>——「机械革命」被「机械」抢先命中、品牌断言失败。改回来恢复绿。</li>
+<li><strong>看一眼长尾</strong>：打开 <code>output/price_comment_scatter.html</code>，把 y 轴 type 从 log 改成 value（改 analyze.py 重出图即可，不用重新抓）——亲眼看到 90% 的点挤成一条线，你就明白为什么必须对数轴。用 <code>main.py --offline</code> 重出图，别重新抓数据。</li>
+</ol></div>
+<p><strong>课题三结束。九篇教程至此覆盖三个课题：范式看（一）~（七），课题二的墙与配额看（八），课题三的登录态与字段归一看（九）。</strong></p>
+</div>
+
 
 
 <h2>数据源限制（外部约束，非代码问题）</h2>
