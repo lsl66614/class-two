@@ -8,7 +8,7 @@
 
 import logging
 import sys
-from datetime import datetime
+from logging.handlers import TimedRotatingFileHandler
 from pathlib import Path
 
 import config
@@ -19,25 +19,25 @@ LOG_DIR = config.BASE / "logs"
 _FMT_TERM = "%(message)s"
 _FMT_FILE = "%(asctime)s %(levelname)-7s [%(name)s] %(message)s"
 
-_configured = False
+# 常驻调度器会跨天运行，文件必须自动切分，不能靠"重启进程换文件名"。
+# TimedRotatingFileHandler 按天滚动：跨天时把当前文件改名成 <base>.2026-12-17 并开新文件。
+# backupCount=30：日志只留一个月，防止 logs/ 无限膨胀。
+_rotating_handler = None
 
 
 def setup(component: str = "weather", level: int = logging.INFO) -> logging.Logger:
     """配置根 logger。重复调用是安全的（幂等），不会叠加 handler。
 
-    为什么不用 TimedRotatingFileHandler：它按"文件创建时间 + 间隔"滚动，
-    进程重启后会在同一天再开一个带后缀的文件，日志被拆散。
-    这里用"文件名即日期"的方案：handler 在进程启动时按当天日期定名，
-    跨天靠 scheduler 的每日任务重新建进程或重新调用 setup 切分；
-    课程场景下进程寿命远短于一天，够用且行为可预测。
+    为什么用 TimedRotatingFileHandler 而不是"文件名即日期"：
+    scheduler 是常驻进程，跨天后还往启动那天的文件里写，日志被拆错天。
+    滚动由 handler 自动完成：午夜后第一条日志触发改名 + 开新文件。
     """
-    global _configured
+    global _rotating_handler
     root = logging.getLogger()
-    if _configured:
+    if _rotating_handler is not None:
         return logging.getLogger(component)
 
     LOG_DIR.mkdir(parents=True, exist_ok=True)
-    log_file = LOG_DIR / f"{datetime.now():%Y-%m-%d}.log"
 
     root.setLevel(level)
 
@@ -46,11 +46,12 @@ def setup(component: str = "weather", level: int = logging.INFO) -> logging.Logg
     root.addHandler(term)
 
     # encoding 必须显式指定：Windows 默认 GBK，中文日志会写成乱码或直接抛 UnicodeEncodeError
-    fh = logging.FileHandler(log_file, encoding="utf-8")
+    fh = TimedRotatingFileHandler(LOG_DIR / "weather.log", when="midnight",
+                                  backupCount=30, encoding="utf-8")
     fh.setFormatter(logging.Formatter(_FMT_FILE))
     root.addHandler(fh)
+    _rotating_handler = fh
 
-    _configured = True
     log = logging.getLogger(component)
-    log.info("日志已启动 → %s", log_file)
+    log.info("日志已启动 → %s（按天切分，保留 30 天）", LOG_DIR / "weather.log")
     return log

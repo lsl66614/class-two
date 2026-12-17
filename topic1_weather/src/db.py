@@ -68,6 +68,13 @@ CREATE TABLE IF NOT EXISTS observation (
 )
 """
 
+# 观测去重索引。接口的 lastUpdate 每 5 分钟才更新一次，而 pipeline 每跑一次就插一行，
+# 同一时窗内的多次运行会留下"温度相同、时刻相同"的重复行。唯一索引让重复插入直接跳过。
+DDL_OBS_UNIQUE = """
+CREATE UNIQUE INDEX IF NOT EXISTS uq_obs_station_time
+ON observation (station_id, obs_time)
+"""
+
 
 def get_engine():
     global _engine
@@ -81,10 +88,28 @@ def init_schema() -> None:
         conn.execute(text(DDL_FORECAST))
         conn.execute(text(DDL_FORECAST_HISTORY))
         conn.execute(text(DDL_OBS))
+        # 顺序不能反：先删历史重复行，再建唯一索引。
+        # 反过来索引会因为现存重复直接报 UNIQUE constraint failed。
+        _dedupe_observation(conn)
+        conn.execute(text(DDL_OBS_UNIQUE))
         # 分析层按"目标日 + 采集日"扫历史，没索引会全表扫
         conn.execute(text(
             "CREATE INDEX IF NOT EXISTS idx_fh_date "
             "ON forecast_history (station_id, forecast_date)"))
+
+
+def _dedupe_observation(conn) -> None:
+    """清掉 observation 的历史重复行，为唯一索引让路。
+
+    保留每组 (station_id, obs_time) 中 id 最大的一条——那是最新采集的。
+    无重复时 DELETE 影响 0 行，代价是一次全表扫（观测表最多 2000 行，可忽略）。
+    """
+    conn.execute(text("""
+        DELETE FROM observation
+        WHERE id NOT IN (
+            SELECT MAX(id) FROM observation GROUP BY station_id, obs_time
+        )
+    """))
 
 
 def upsert_forecast(rows: list[dict]) -> int:
@@ -141,6 +166,8 @@ def insert_forecast_history(rows: list[dict]) -> int:
 
 
 def insert_observation(row: dict) -> None:
+    """插入实时观测。同一 (station_id, obs_time) 已存在时静默跳过——
+    接口 5 分钟才更新一次 lastUpdate，短时间内重复采集是正常现象，不是错误。"""
     sql = text("""
         INSERT INTO observation
             (station_id, obs_time, temperature, humidity, pressure,
@@ -148,6 +175,7 @@ def insert_observation(row: dict) -> None:
         VALUES
             (:station_id, :obs_time, :temperature, :humidity, :pressure,
              :wind_text, :alarm_json, :fetched_at)
+        ON CONFLICT(station_id, obs_time) DO NOTHING
     """)
     row = dict(row)
     row["alarm_json"] = json.dumps(row.get("alarm_json") or [], ensure_ascii=False)

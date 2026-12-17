@@ -111,6 +111,7 @@ def build_drift(history: pd.DataFrame) -> dict:
                 "high_from": prev["high"], "high_to": cur["high"], "high_delta": d_high,
                 "low_from": prev["low"], "low_to": cur["low"], "low_delta": d_low,
                 "text_from": prev["day_text"], "text_to": cur["day_text"],
+                "night_from": prev["night_text"], "night_to": cur["night_text"],
                 "text_changed": text_changed,
             }
             deltas.append(item)
@@ -129,9 +130,13 @@ def build_drift(history: pd.DataFrame) -> dict:
             "high_first": first["high"], "high_last": last["high"],
             "low_first": first["low"], "low_last": last["low"],
             "text_first": first["day_text"], "text_last": last["day_text"],
+            "night_first": first["night_text"], "night_last": last["night_text"],
             "total_high_shift": _delta(first["high"], last["high"]),
             "total_low_shift": _delta(first["low"], last["low"]),
-            "text_changed": first["day_text"] != last["day_text"],
+            # 判定与显示用同一口径：白天 + 夜间任一变了才算天气改口。
+            # 原先判定看两个字段、entry 只记白天，出现"夜间改了但显示没变"的矛盾。
+            "text_changed": (first["day_text"] != last["day_text"]
+                             or first["night_text"] != last["night_text"]),
             "deltas": deltas,
         }
         targets.append(entry)
@@ -158,6 +163,16 @@ def _delta(a, b):
     return round(b - a, 1)
 
 
+def _describe_change(item: dict) -> str:
+    """把一次天气改口压成一句话。白天与夜间分开写，缺哪个写哪个，
+    绝不合并——"白天阴、夜间转多云"写成"阴→多云"会把夜间信息丢掉。"""
+    day = f"白天 {item['text_from']}→{item['text_to']}" \
+        if item["text_from"] != item["text_to"] else ""
+    night = f"夜间 {item['night_from']}→{item['night_to']}" \
+        if item["night_from"] != item["night_to"] else ""
+    return "；".join(p for p in (day, night) if p)
+
+
 def _summarize(fetch_days, targets, changed, temp_shifts, weather_changes) -> dict:
     """把漂移压成几句能直接念出来的结论。"""
     if not targets:
@@ -174,7 +189,7 @@ def _summarize(fetch_days, targets, changed, temp_shifts, weather_changes) -> di
     if weather_changes:
         w = weather_changes[-1]
         parts.append(f"最近一次天气现象改口：{w['forecast_date']} "
-                     f"{w['text_from']}→{w['text_to']}（{w['to_fetched']} 改）")
+                     f"{_describe_change(w)}（{w['to_fetched']} 改）")
     if biggest:
         parts.append(f"最大温度修正：{biggest['forecast_date']} {biggest['field']} "
                      f"{biggest['high_from'] if biggest['field'] == '最高温' else biggest['low_from']}"
