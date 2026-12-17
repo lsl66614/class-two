@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>爬虫课程设计项目升级总结</title>
+<style>
+@page { size: A4; margin: 2cm 2.2cm; }
+body { font-family: "Microsoft YaHei", "PingFang SC", sans-serif; font-size: 14px; line-height: 1.75; color: #1f2329; }
+h1 { font-size: 24px; border-bottom: 3px solid #2b6cb0; padding-bottom: 8px; margin-top: 32px; color: #1a365d; }
+h2 { font-size: 18px; color: #2b6cb0; margin-top: 28px; border-left: 4px solid #2b6cb0; padding-left: 10px; }
+h3 { font-size: 15px; color: #2c5282; margin-top: 20px; }
+p { margin: 6px 0; }
+code { background: #f1f5f9; padding: 1px 5px; border-radius: 3px; font-family: "Cascadia Code", Consolas, monospace; font-size: 13px; }
+pre { background: #1a202c; color: #e2e8f0; padding: 12px 16px; border-radius: 6px; overflow-x: auto; font-size: 12.5px; line-height: 1.5; }
+pre code { background: none; color: inherit; padding: 0; }
+table { border-collapse: collapse; width: 100%; margin: 10px 0; font-size: 13px; }
+th, td { border: 1px solid #cbd5e0; padding: 6px 10px; text-align: left; vertical-align: top; }
+th { background: #ebf4ff; font-weight: 600; }
+.note { background: #fefcbf; border-left: 4px solid #d69e2e; padding: 8px 12px; margin: 10px 0; border-radius: 0 4px 4px 0; }
+.warn { background: #fed7d7; border-left: 4px solid #c53030; padding: 8px 12px; margin: 10px 0; border-radius: 0 4px 4px 0; }
+.ok { background: #c6f6d5; border-left: 4px solid #276749; padding: 8px 12px; margin: 10px 0; border-radius: 0 4px 4px 0; }
+.tag { display: inline-block; padding: 2px 8px; border-radius: 3px; font-size: 12px; font-weight: 600; }
+.p0 { background: #c6f6d5; color: #22543d; }
+.p1 { background: #bee3f8; color: #2a4365; }
+.p2 { background: #e9d8fd; color: #44337a; }
+ul, ol { margin: 4px 0 4px 20px; }
+li { margin: 3px 0; }
+.step { page-break-inside: avoid; }
+.footer { margin-top: 40px; padding-top: 12px; border-top: 1px solid #cbd5e0; font-size: 12px; color: #718096; }
+</style>
+</head>
+<body>
+
+<h1>爬虫课程设计项目升级总结</h1>
+<p style="color:#4a5568;">项目：D:\crawler-course —— 数据采集课程设计三课题<br>
+升级时间：2026-12-17　|　共 10 项（P0 三项 + P1 四项 + P2 三项）　|　全部已验证通过</p>
+
+<h2>项目背景</h2>
+<p>河南农业大学软件学院《数据采集》课程设计，三个课题共用一套分层范式：</p>
+<table>
+<tr><th>课题</th><th>目录</th><th>数据源</th><th>难度</th></tr>
+<tr><td>一 城市天气与出行建议</td><td>topic1_weather/</td><td>中国气象局 weather.cma.cn</td><td>基础</td></tr>
+<tr><td>二 农产品市场价格</td><td>topic2_market/</td><td>惠农网 cnhnb.com</td><td>基础</td></tr>
+<tr><td>三 电商比价与监控</td><td>topic3_jd/</td><td>京东搜索页（需登录态）</td><td>进阶</td></tr>
+</table>
+<p>分层约定：config（配置）→ fetcher（采集）→ clean（清洗）→ db（存储）→ analyze/advice（分析）→ main（编排）。新增数据源只改 fetcher，其余层不动。</p>
+
+<div class="step">
+<h2><span class="tag p0">P0-1</span> 生成 requirements.txt</h2>
+<h3>问题</h3>
+<p>项目没有依赖清单，换机器装不了依赖。venv 里没有 pip（uv 创建的），需要用 <code>uv pip freeze</code> 导出。</p>
+<h3>做法</h3>
+<p>导出全量依赖后，手动精简成直接依赖（8 个），另补两个容易漏的隐性依赖：</p>
+<ul>
+<li><strong>lxml</strong> —— 课题二 fetcher 显式指定 <code>BeautifulSoup(html, "lxml")</code>，缺了会报解析器不存在</li>
+<li><strong>PyMySQL</strong> —— config.py 注释里的 MySQL DSN 用到（默认 SQLite 不用）</li>
+</ul>
+<h3>验证</h3>
+<div class="ok"><code>uv pip compile requirements.txt</code> 完整解析依赖树，无冲突。版本用 <code>&gt;=</code> 而非 <code>==</code>：课程作业不需要锁死补丁号，但要挡住旧版 API 差异。</div>
+</div>
+
+<div class="step">
+<h2><span class="tag p0">P0-2</span> 修 chart_export.py 硬编码路径</h2>
+<h3>问题</h3>
+<p><code>_ECHARTS_CANDIDATES</code> 是三个 <code>D:\</code> 绝对路径，换机器全失效。且失效是<strong>静默的</strong>——HTML 仍写 <code>assets/echarts.min.js</code>，打开却是白屏，断网演示直接翻车。</p>
+<h3>做法</h3>
+<ol>
+<li>候选路径改<strong>项目内优先</strong>：<code>common/assets/</code> → <code>assets/</code> → 各课题 <code>output/assets/</code>，三个 <code>D:\</code> 路径降为最后兜底</li>
+<li>把 <code>echarts.min.js</code> 收进 <code>common/assets/</code>，三课题共用</li>
+<li>找不到时打印醒目告警（含"离线化失败，HTML 将依赖 CDN"字样）并给出修复路径</li>
+<li>新增 <code>offline_status()</code>：同时检查 js 在位 + HTML 无 CDN 引用，三课题 result.json 写 <code>offline_ready</code></li>
+</ol>
+<h3>验证</h3>
+<div class="ok">三课题 offline_ready=True，13 个 HTML 全部引用本地 echarts、零 CDN 引用。<code>dist_table.html</code> 是纯表格不需要 echarts，属正常。</div>
+</div>
+
+<div class="step">
+<h2><span class="tag p0">P0-3</span> 建 git 仓库 + .gitignore + README</h2>
+<h3>做法</h3>
+<ul>
+<li><code>.gitignore</code> 排除 <code>.venv/</code> <code>*.db</code> <code>.jdprofile/</code> <code>.probe/</code> <code>logs/</code> <code>__pycache__/</code></li>
+<li>首次提交 74 文件，中文 README 说明三个课题各是什么、怎么装、怎么跑、产出在哪</li>
+<li>README 注明 <code>.venv</code> 无 pip，须用 <code>uv pip install -r requirements.txt --python .venv/Scripts/python.exe</code></li>
+</ul>
+<h3>验证</h3>
+<div class="ok"><code>git status</code> 干净，被忽略项确认无误（.venv/*.db/.jdprofile/.probe/logs 均不在暂存区）。</div>
+</div>
+
+<div class="step">
+<h2><span class="tag p1">P1-4</span> 历史预报表 + 漂移分析（核心）</h2>
+<h3>问题</h3>
+<div class="warn"><strong>架构缺口：</strong>forecast_daily 主键是 <code>(station_id, forecast_date)</code>，同一目标日被再次预报时走 UPDATE，<strong>旧记录永久丢失</strong>。后果是"预报准不准"在自己的库里算不出来——没有历史版本，就没有漂移，也没有准确率。</div>
+<h3>做法</h3>
+<ol>
+<li>新增 <code>forecast_history</code> 表，主键 <code>(station_id, forecast_date, fetched_date)</code>，只追加不覆盖</li>
+<li><code>forecast_daily</code> 保持"最新快照"语义不变，两表双写</li>
+<li><code>fetched_date</code> 只精确到日：同一天内的两次采集（07:00/19:00）会互相覆盖，日粒度漂移分析不需要区分它们</li>
+<li>新增 <code>drift.py</code>：读历史，比较同一目标日在不同采集日的预报差异</li>
+<li>出图 <code>forecast_drift.html</code>，走 <code>render_offline</code> 保证离线可开</li>
+<li>数据不足（&lt;2 个采集日）时优雅降级：<code>ready=False</code> + 原因写进 result.json，不抛异常</li>
+</ol>
+<h3>验证</h3>
+<div class="ok">构造数据实测：12-16 报小雪 2/-2℃，12-17 改口中雪 1/-3℃ → 正确识别"天气现象改口：2026-12-18 小雪→中雪"和"最大温度修正 2.0→1.0℃"。23/23 测试通过。</div>
+<h3>关键设计</h3>
+<p>漂移图按采集日分组画折线，两条线的间距就是漂移量，一眼看出预报是收敛还是发散。模拟还揪出一个显示缺陷：改口判定看白天+夜间两字段，但汇总文案只显示白天，出现「阴→阴」假象。已修：显示拆成白天/夜间两段。</p>
+</div>
+
+<div class="step">
+<h2><span class="tag p1">P1-5</span> 修 advice.py 规则缺陷</h2>
+<h3>问题</h3>
+<table>
+<tr><th>缺陷</th><th>表现</th><th>根因</th></tr>
+<tr><td>冻雨双算</td><td>实测 47 分</td><td>冻雨同时含"雨"字，被"雨雪"与"降水"各扣一次</td></tr>
+<tr><td>雷阵雨与普通降水同分</td><td>都 15 分</td><td>雷阵雨没单独成类，权重与普通降水一样</td></tr>
+<tr><td>None 造假</td><td>假"温差 10℃"</td><td><code>(None or 0) - (None or 0)</code> 把缺失当 0</td></tr>
+<tr><td>无道路结冰规则</td><td>冬季最危险情况没覆盖</td><td>有降水且低温 ≤0 才结冰，但规则只判单一条件</td></tr>
+</table>
+<h3>做法</h3>
+<ol>
+<li>规则签名改为 <code>cond(row, hit)</code>，<code>hit</code> 是已命中标签集合，让后续规则能排除已被覆盖的情况</li>
+<li>冻雨单列（权重 30），不再同时命中雨雪与降水</li>
+<li>雷阵雨单列（权重 22，高于普通降水 15）</li>
+<li>温度缺失用显式 <code>is None</code> 判断，判不了就不判</li>
+<li>新增"道路结冰"规则：有降水且低温 ≤0</li>
+<li>严寒不再叠加低温（-6℃ 被扣 20+5 两次）</li>
+<li>夜间天气现象也参与判断（白天多云、夜间小雪照样要防滑）</li>
+</ol>
+<h3>验证</h3>
+<div class="ok">29/29 测试通过。冻雨得分从 47 改为 39（92-30-18-5），且补上了结冰判断。雷阵雨分数低于普通降水。None 不再造假。</div>
+</div>
+
+<div class="step">
+<h2><span class="tag p1">P1-6</span> 日志落文件</h2>
+<h3>做法</h3>
+<ul>
+<li>新增 <code>logger.py</code>，同时输出终端与 <code>logs/weather.log</code></li>
+<li><code>TimedRotatingFileHandler</code>（when=midnight，backupCount=30）：常驻 scheduler 跨天后自动滚动</li>
+<li>main.py / scheduler.py 的 26 处 print 全部改 logging</li>
+<li><code>FileHandler</code> 显式 <code>encoding="utf-8"</code>：Windows 默认 GBK 会把中文写成乱码</li>
+</ul>
+<h3>验证</h3>
+<div class="ok">日志文件正常生成，同进程模拟跨天验证滚动成功（weather.log → weather.log.2026-12-15）。</div>
+</div>
+
+<div class="step">
+<h2><span class="tag p1">P1-7</span> 数据陈旧告警</h2>
+<h3>做法</h3>
+<p><code>_check_stale()</code> 在覆盖写 result.json <strong>之前</strong>读上次的 generated_at，超过 12 小时打警告并写 stale 字段。必须在覆盖前调用——覆盖后就只剩"刚刚生成"了。</p>
+<h3>验证</h3>
+<div class="ok">四种情况：首次运行（无基线）、13 小时前（stale=True）、2 小时前（stale=False）、文件损坏（跳过判断不报错）。</div>
+</div>
+
+<div class="step">
+<h2><span class="tag p2">P2-8</span> 重试冷却</h2>
+<h3>问题</h3>
+<p><code>time.sleep(COOLDOWN_SEC)</code> 在重试之外，重试间隔由 tenacity 决定（2/4/8 秒），第一次重试只等 2 秒比设计的 3 秒还短。</p>
+<h3>做法</h3>
+<p>冷却从"调用前睡一次"改为"重试内部按距上次请求的真实间隔"。tenacity 的 <code>wait_exponential</code> 最小值从 2 改为 <code>COOLDOWN_SEC</code>（3）。</p>
+<h3>验证</h3>
+<div class="ok">模拟三次失败尝试，各次间隔 [3.0, 3.0]，全部 ≥ 3 秒。</div>
+</div>
+
+<div class="step">
+<h2><span class="tag p2">P2-9</span> 观测表保留策略</h2>
+<h3>问题</h3>
+<p>observation 表只增不删，scheduler 每天跑 2 次，一年 730 行——单看不多，但这类表是数据库膨胀的典型来源。</p>
+<h3>做法</h3>
+<p><code>prune_observation()</code> 只保留最近 <code>OBS_KEEP_ROWS</code>（默认 2000）条。按条数而不是按天数保留：采集频率改了也不会失控。同批还加了 <code>(station_id, obs_time)</code> 唯一索引去重（接口 lastUpdate 5 分钟才变，同窗多次采集留重复）。</p>
+<h3>验证</h3>
+<div class="ok">插 20 条、prune 删 15、剩 5 条且是最近的。生产库迁移 13→8 行。</div>
+</div>
+
+<div class="step">
+<h2><span class="tag p2">P2-10</span> 规则与漂移测试</h2>
+<h3>做法</h3>
+<ul>
+<li><code>tests/test_advice.py</code>：29 条断言，覆盖正常天气、冻雨、雷阵雨、None 温度、道路结冰组合</li>
+<li><code>tests/test_drift.py</code>：23 条断言，用临时库不碰生产数据，覆盖空表降级、单采集日降级、核心用例（小雪→中雪）、零温差不误报、缺失温度不造假</li>
+<li>纯 assert 脚本，无 pytest 依赖</li>
+</ul>
+<h3>验证</h3>
+<div class="ok">52/52 通过。测试用 <code>config.DSN</code> 指向 tempfile.mkdtemp()，<code>db._engine = None</code> 强制重建引擎。</div>
+</div>
+
+<h2>数据源限制（外部约束，非代码问题）</h2>
+<div class="warn">中国气象局接口只给"当前实况"（now）和"未来 7 天预报"（daily），<strong>没有历史日实况</strong>。<br>
+因此"预报漂移"（12-16 报小雪、12-17 改口中雪）可以做——只需要历史预报，我们自己攒。<br>
+但"预报准确率"（预报 8℃ vs 实际 6℃，差 2℃）做不了——需要目标日的实况，接口不给。<br>
+要做准确率得换数据源（如 Open-Meteo 的历史接口，郑州有站点且免费）。答辩前有人问"预报准不准"，不要答"算不出来"之外的话。</div>
+
+<h2>验证汇总</h2>
+<table>
+<tr><th>验证项</th><th>结果</th></tr>
+<tr><td>main.py 完整流程</td><td>6 步全过，4 张图，result.json 更新</td></tr>
+<tr><td>scheduler --once</td><td>完成，最佳出行日评分 95</td></tr>
+<tr><td>test_advice.py</td><td>29 通过 / 0 失败</td></tr>
+<tr><td>test_drift.py</td><td>23 通过 / 0 失败</td></tr>
+<tr><td>课题二完整流程</td><td>150 条入库，5 张图，offline_ready=True</td></tr>
+<tr><td>课题三 --offline</td><td>102 条入库，4 张图，offline_ready=True</td></tr>
+<tr><td>三课题 HTML 引用</td><td>13 个全部本地 echarts，零 CDN</td></tr>
+<tr><td>requirements.txt</td><td>uv pip compile 完整解析</td></tr>
+<tr><td>git</td><td>3 个提交，工作区干净</td></tr>
+</table>
+
+<div class="footer">
+<p>项目路径：D:\crawler-course　|　Python 3.12.12　|　Git 仓库已建立<br>
+文档约定：GEB 分形文档（L1 CLAUDE.md → L2 topic CLAUDE.md → L3 文件头注释），每次改动同步更新。</p>
+</div>
+
+</body>
+</html>
