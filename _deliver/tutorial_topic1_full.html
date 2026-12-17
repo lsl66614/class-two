@@ -1,0 +1,1393 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>爬虫课程设计项目升级总结</title>
+<style>
+@page { size: A4; margin: 2cm 2.2cm; }
+body { font-family: "Microsoft YaHei", "PingFang SC", sans-serif; font-size: 14px; line-height: 1.75; color: #1f2329; }
+h1 { font-size: 24px; border-bottom: 3px solid #2b6cb0; padding-bottom: 8px; margin-top: 32px; color: #1a365d; }
+h2 { font-size: 18px; color: #2b6cb0; margin-top: 28px; border-left: 4px solid #2b6cb0; padding-left: 10px; }
+h3 { font-size: 15px; color: #2c5282; margin-top: 20px; }
+p { margin: 6px 0; }
+code { background: #f1f5f9; padding: 1px 5px; border-radius: 3px; font-family: "Cascadia Code", Consolas, monospace; font-size: 13px; }
+pre { background: #1a202c; color: #e2e8f0; padding: 12px 16px; border-radius: 6px; white-space: pre-wrap; overflow-wrap: break-word; font-size: 12.5px; line-height: 1.5; }
+pre code { background: none; color: inherit; padding: 0; }
+table { border-collapse: collapse; width: 100%; margin: 10px 0; font-size: 13px; }
+th, td { border: 1px solid #cbd5e0; padding: 6px 10px; text-align: left; vertical-align: top; }
+th { background: #ebf4ff; font-weight: 600; }
+.note { background: #fefcbf; border-left: 4px solid #d69e2e; padding: 8px 12px; margin: 10px 0; border-radius: 0 4px 4px 0; }
+.warn { background: #fed7d7; border-left: 4px solid #c53030; padding: 8px 12px; margin: 10px 0; border-radius: 0 4px 4px 0; }
+.ok { background: #c6f6d5; border-left: 4px solid #276749; padding: 8px 12px; margin: 10px 0; border-radius: 0 4px 4px 0; }
+.tag { display: inline-block; padding: 2px 8px; border-radius: 3px; font-size: 12px; font-weight: 600; }
+.p0 { background: #c6f6d5; color: #22543d; }
+.p1 { background: #bee3f8; color: #2a4365; }
+.p2 { background: #e9d8fd; color: #44337a; }
+ul, ol { margin: 4px 0 4px 20px; }
+li { margin: 3px 0; }
+.step { page-break-inside: avoid; }
+.tut { page-break-inside: auto; margin-bottom: 18px; }
+.tut-title { font-size: 17px; color: #2a4365; background: #f7fafc; border: 1px solid #e2e8f0; border-left: 5px solid #4299e1; padding: 9px 14px; margin-top: 22px; border-radius: 0 4px 4px 0; }
+.tut-desc { font-size: 13px; color: #4a5568; background: #f7fafc; border: 1px solid #e2e8f0; border-top: none; padding: 0 14px 8px; margin-top: -6px; }
+.tut h3 { margin-top: 18px; }
+.tut li { margin: 4px 0; }
+.tut table { font-size: 12.5px; }
+.tut pre { font-size: 12px; }
+blockquote { background: #f7fafc; border-left: 4px solid #a0aec0; padding: 8px 14px; margin: 10px 0; color: #4a5568; }
+hr { border: none; border-top: 1px solid #cbd5e0; margin: 16px 0; }
+.practice { background: #f0fdf4; border: 1px solid #9ae6b4; border-left: 5px solid #22c55e; border-radius: 0 5px 5px 0; padding: 12px 18px; margin: 18px 0; page-break-inside: avoid; }
+.practice h3 { color: #166534; margin-top: 2px; font-size: 14px; }
+.practice ol { margin: 6px 0 0 20px; }
+.practice li { margin: 6px 0; }
+.footer { margin-top: 40px; padding-top: 12px; border-top: 1px solid #cbd5e0; font-size: 12px; color: #718096; }
+</style>
+</head>
+<body>
+<h1>实战教程：从零手写课题一（独立完整版）</h1>
+<p style="color:#4a5568;">项目：D:\crawler-course\topic1_weather —— 气象数据采集课题（郑州站）<br>
+本文件把课题一的完整教程（七篇，覆盖第 0 步到第 8 步）独立成册，可单独阅读、打印、答辩出示。</p>
+<table><thead><tr><th>篇</th><th>讲哪一步</th><th>核心问题</th></tr></thead><tbody>
+<tr><td>（一）</td><td>第 0-3 步</td><td>从零手写：抓 → 洗 → 存，每步立刻验证</td></tr>
+<tr><td>（二）</td><td>理论</td><td>为什么打接口而不是页面（WAF 三层结构）</td></tr>
+<tr><td>（三）</td><td>第 4 步</td><td>入库：两张表、幂等 upsert</td></tr>
+<tr><td>（四）</td><td>第 5 步</td><td>出图：pyecharts 三步原理、离线化</td></tr>
+<tr><td>（五）</td><td>第 6 步</td><td>业务规则：12 条阈值、扣分权重、<code>hit</code> 机制</td></tr>
+<tr><td>（六）</td><td>第 7 步</td><td>定时调度：cron 触发器、misfire_grace_time</td></tr>
+<tr><td>（七）</td><td>第 8 步</td><td>完整跑一遍 + result.json 逐字段 + 怎么变成报告</td></tr>
+</tbody></table>
+
+<div class="tut"><h3 class="tut-title">实战教程（一）：从零手写课题一 —— 第 0 步到第 3 步</h3><p class="tut-desc">把项目拆成「抓 → 洗 → 存 → 画 → 说」五件事，每做完一件立刻验证。第 0 步先用两次 curl 试出「页面被 WAF 拦、接口能走通」这条技术路线。</p><p>下面把第一个项目（天气）按「你自己能动手」的顺序拆开。整个项目只做五件事：<strong>抓 → 洗 → 存 → 画 → 说</strong>。每做完一件都能立刻验证，不必等全部写完再运行；初学者最常见的失败就是一口气写完六个文件，然后不知道报错出在哪一步。</p>
+
+<p>先看你现在有什么：<code>D:\crawler-course\.venv</code> 里包都装好了，直接复用，不用再装。</p>
+
+<pre><code> cd D:/crawler-course 
+ .venv/Scripts/python.exe -c "import requests, pandas, pyecharts; print('ok')" </code></pre>
+
+<p>出 <code>ok</code> 就说明环境能用。</p>
+
+<hr>
+
+<h1>第 0 步：先手动确认数据能拿到（最重要，别跳过）</h1>
+
+<p><strong>为什么</strong>：写代码前必须先确认“这个网址真的给数据”。不确认就直接写解析，很可能对着一个 WAF 提示页写半天。</p>
+
+<p><strong>怎么做</strong>：新建一个目录练手，别动现成项目。</p>
+
+<pre><code> mkdir -p D:/learn-crawler &amp;&amp; cd D:/learn-crawler </code></pre>
+
+<p>先试<strong>页面</strong>（会失败，这是正常的）：</p>
+
+<pre><code> curl -s -o page.html -w "%{http_code} %{size_download}\n" \ 
+   -H "User-Agent: Mozilla/5.0" \ 
+   "https://weather.cma.cn/web/weather/57083.html" </code></pre>
+
+<p>你会看到返回一个 10KB 左右的「WEB 应用防火墙」页。<strong>记住这个现象</strong>——这就是“页面被拦了”。</p>
+
+<p>再试<strong>接口</strong>（会成功）：</p>
+
+<pre><code> curl -s -H "User-Agent: Mozilla/5.0" \ 
+   -H "Referer: https://weather.cma.cn/web/weather/57083.html" \ 
+   "https://weather.cma.cn/api/weather/view?stationid=57083" | head -c 300 </code></pre>
+
+<p>返回一大串 JSON，里面有 <code>"code":0</code>、<code>"daily":[...]</code>。</p>
+
+<p><strong>这一步的结论</strong>：页面走不通，接口能走通。所以后面全程打接口，不碰页面。<strong>这就是整个课题一的技术路线，靠两次 curl 试出来的，不是猜的。</strong></p>
+
+<blockquote>怎么找到这个接口的：浏览器打开那个页面 → F12 → Network → 选 Fetch/XHR → 刷新 → 看到一条返回 JSON 的请求，就是它。</blockquote>
+
+<hr>
+
+<h1>第 1 步：抓到数据并打印出来（最小可运行）</h1>
+
+<p><strong>目标</strong>：只做一件事——把 7 天预报打印到屏幕上。不解析、不存库、不画图。</p>
+
+<p>新建 <code>step1.py</code>：</p>
+
+<pre><code> import requests 
+  
+ URL = "https://weather.cma.cn/api/weather/view" 
+ HEADERS = { 
+     "User-Agent": ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " 
+                    "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"), 
+     "Referer": "https://weather.cma.cn/web/weather/57083.html", 
+ } 
+  
+ r = requests.get(URL, params={"stationid": "57083"}, headers=HEADERS, timeout=15) 
+ print("HTTP 状态:", r.status_code) 
+  
+ data = r.json()["data"]           # 接口把有用内容放在 data 里 
+ print("城市:", data["location"]["name"]) 
+  
+ for d in data["daily"]: 
+     print(d["date"], d["high"], "/", d["low"], d["dayText"]) </code></pre>
+
+<p>跑：</p>
+
+<pre><code> .venv/Scripts/python.exe step1.py </code></pre>
+
+<p>预期输出：</p>
+
+<pre><code> HTTP 状态: 200 
+ 城市: 郑州 
+ 2026-12-16 4 / -3 多云 
+ 2026-12-17 8 / -1 阴 
+ ... </code></pre>
+
+<p><strong>逐行说明</strong>：</p>
+
+<li><code>params={"stationid": "57083"}</code> —— 不要自己拼 URL 字符串，交给 requests 拼，中文和特殊字符它会自动处理。</li>
+<li><code>headers</code> —— 伪装成浏览器。<code>Referer</code> 是告诉对方“我是从那个页面点进来的”，<strong>不带这个更容易被拦</strong>。</li>
+<li><code>timeout=15</code> —— <strong>必须写</strong>。不写的话，对方不响应时你的程序会一直卡住，你都不知道卡在哪。</li>
+<li><code>r.json()</code> —— 把返回的文本转成 Python 字典。如果这里报 <code>JSONDecodeError</code>，说明<strong>你拿到的是 HTML 而不是 JSON</strong>（多半是被拦了），先 <code>print(r.text[:300])</code> 看看返回了什么。</li>
+
+<p><strong>这一步最容易犯的错</strong>：直接 <code>r.json()["data"]["daily"]</code> 一把梭，报错了不知道哪层空。<strong>先 print 每一层</strong>，看清结构再往下取。</p>
+
+<hr>
+
+<h1>第 2 步：加上限速和重试（让它不那么容易被封）</h1>
+
+<p><strong>为什么</strong>：这个站二次访问会被封，而且网络会抖。不加这两样，你调试十次就会被拦。</p>
+
+<p>改 <code>step1.py</code>，把请求包成一个带重试的函数：</p>
+
+<pre><code> import time 
+ import requests 
+ from tenacity import retry, stop_after_attempt, wait_exponential 
+  
+ @retry(stop=stop_after_attempt(3), wait=wait_exponential(multiplier=1, min=2, max=10)) 
+ def get_json(url, params): 
+     time.sleep(3)                      # 每次请求前先睡 3 秒 
+     r = requests.get(url, params=params, headers=HEADERS, timeout=15) 
+     r.raise_for_status()               # 4xx/5xx 直接抛异常，交给重试 
+     payload = r.json() 
+     if payload.get("code") != 0 or not payload.get("data"): 
+         raise ValueError(f"接口返回异常: {payload}")   # 业务失败也算失败 
+     return payload </code></pre>
+
+<p>然后调用改成 <code>data = get_json(URL, {"stationid": "57083"})["data"]</code>。</p>
+
+<p><strong>三件事各自的作用</strong>：</p>
+
+<table><thead><tr><th>代码</th><th>作用</th><th>不写会怎样</th></tr></thead><tbody><tr><td><code>time.sleep(3)</code></td><td>请求之间强制间隔</td><td>连发几次就被封，调试都调不动</td></tr><tr><td><code>@retry(...)</code></td><td>失败自动重试 3 次，间隔 2→4→8 秒递增</td><td>网络抖一下就整个崩</td></tr><tr><td><code>raise_for_status()</code> + <code>code != 0</code></td><td>HTTP 失败和业务失败都当失败</td><td>拿到一个 <code>{"code":1}</code> 的空壳继续往下跑，后面全崩</td></tr></tbody></table>
+
+<p><strong>验证重试真的生效</strong>：把 URL 故意改错一个字母，跑一次，你会看到它等 2 秒、4 秒、8 秒后报错退出。<strong>看到这个等待过程，说明重试在工作。</strong></p>
+
+<hr>
+
+<h1>第 3 步：清洗（把脏数据变成规整的表）</h1>
+
+<p><strong>为什么</strong>：接口给的数据不能直接入库。<code>high</code> 是字符串、可能是 <code>None</code>、字段名不好读。清洗就是<strong>把“能用的数据”挑出来、改成统一格式</strong>。</p>
+
+<pre><code> import pandas as pd 
+  
+ df = pd.DataFrame(data["daily"]) 
+  
+ # 改列名，让后面读起来是人话 
+ df = df.rename(columns={"high": "high_temp", "low": "low_temp", 
+                         "dayText": "day_text", "nightText": "night_text"}) 
+  
+ # 字符串转数字，转不了的变 NaN（不是报错） 
+ for col in ("high_temp", "low_temp"): 
+     df[col] = pd.to_numeric(df[col], errors="coerce") 
+  
+ # 物理上不可能的温度置空（-50~50 之外） 
+ for col in ("high_temp", "low_temp"): 
+     df.loc[(df[col] &lt; -50) | (df[col] &gt; 50), col] = None 
+  
+ # 按日期排序，缺失温度线性插值补上 
+ df = df.sort_values("date").reset_index(drop=True) 
+ df[["high_temp", "low_temp"]] = df[["high_temp", "low_temp"]].interpolate( 
+     method="linear", limit_direction="both").round(0) 
+  
+ # 风向 + 风力拼成一列 
+ df["day_wind"] = df["dayWindDirection"].fillna("") + df["dayWindScale"].fillna("") 
+  
+ print(df[["date", "high_temp", "low_temp", "day_text", "day_wind"]]) </code></pre>
+
+<p><strong>几个关键点</strong>：</p>
+
+<li><code>errors="coerce"</code> —— 转不了的变成 <code>NaN</code> 而不是抛异常。爬虫清洗里<strong>永远用这个</strong>，因为数据永远比你想象的脏。</li>
+<li><code>interpolate</code> —— 7 天序列里中间缺一天，前后都有值就能算出来。这就是方案里说的“线性插值”。</li>
+<li><strong>清洗要留下“剔除了什么”的记录</strong>。现成项目里 <code>clean.py</code> 返回了一个 <code>report</code> 字典：<code>{"raw":7, "dropped_out_of_range":0, "filled_missing_temp":0, "clean":7}</code>。报告里写“原始 7 条，剔除 0 条”，答辩时这是加分项。</li>
+
+<p><strong>验证</strong>：<code>print(df.shape)</code> 看到 <code>(7, N)</code>，<code>print(df.isna().sum())</code> 看哪列还有空。</p>
+
+<hr>
+
+<h1>第 4 步：存进数据库（用 SQLite，不用装 MySQL）</h1>
+
+<p><strong>为什么</strong>：数据落盘，程序崩了不丢，而且后面画图从库里读比重新抓快一百倍。</p>
+
+<pre><code> import sqlite3 
+  
+ con = sqlite3.connect("weather.db") 
+ con.execute(""" 
+ CREATE TABLE IF NOT EXISTS forecast_daily ( 
+     station_id    TEXT NOT NULL, 
+     forecast_date TEXT NOT NULL, 
+     high_temp     INTEGER, 
+     low_temp      INTEGER, 
+     day_text      TEXT, 
+     night_text    TEXT, 
+     day_wind      TEXT, 
+     night_wind    TEXT, 
+     PRIMARY KEY (station_id, forecast_date) 
+ )""") 
+  
+ rows = [ 
+     ("57083", r["date"], r["high_temp"], r["low_temp"], 
+      r["day_text"], r["night_text"], r["day_wind"], r["night_wind"]) 
+     for _, r in df.iterrows() 
+ ] 
+  
+ con.executemany(""" 
+ INSERT INTO forecast_daily VALUES (?,?,?,?,?,?,?,?) 
+ ON CONFLICT(station_id, forecast_date) DO UPDATE SET 
+     high_temp=excluded.high_temp, low_temp=excluded.low_temp, 
+     day_text=excluded.day_text, night_text=excluded.night_text, 
+     day_wind=excluded.day_wind, night_wind=excluded.night_wind 
+ """, rows) 
+ con.commit() 
+ con.close() 
+ print("入库", len(rows), "行") </code></pre>
+
+<p><strong>三个必须理解的点</strong>：</p>
+
+<li><strong><code>PRIMARY KEY (station_id, forecast_date)</code></strong> —— 同一个站同一天只允许一行。这是<strong>去重的根本</strong>，不是靠代码判断“存过没有”。</li>
+<li><strong><code>ON CONFLICT ... DO UPDATE</code></strong> —— 已经存在就更新。所以<strong>这个脚本跑一百遍，表里还是 7 行</strong>。这叫「幂等」。你可以故意连跑两次验证：第二次输出还是“入库 7 行”，但表里没多。</li>
+<li><strong><code>executemany</code> + 一次 commit</strong> —— 别在循环里一条一条 commit，慢十倍。</li>
+
+<p><strong>验证</strong>：</p>
+
+<pre><code> .venv/Scripts/python.exe -c "import sqlite3;c=sqlite3.connect('weather.db');print(c.execute('select count(*) from forecast_daily').fetchone());print(c.execute('select * from forecast_daily limit 3').fetchall())" </code></pre>
+
+<hr>
+
+<h1>第 5 步：画图（pyecharts）</h1>
+
+<p><strong>为什么选它</strong>：生成的是 HTML 文件，双击就能在浏览器打开，答辩演示最方便。</p>
+
+<pre><code> from pyecharts.charts import Line 
+ from pyecharts import options as opts 
+  
+ line = ( 
+     Line(init_opts=opts.InitOpts(width="1000px", height="420px")) 
+     .add_xaxis(df["date"].tolist()) 
+     .add_yaxis("最高气温", df["high_temp"].tolist(), is_smooth=True) 
+     .add_yaxis("最低气温", df["low_temp"].tolist(), is_smooth=True, 
+                markline_opts=opts.MarkLineOpts( 
+                    data=[opts.MarkLineItem(y=0, name="冰点")]))   # 0℃ 参考线 
+     .set_global_opts( 
+         title_opts=opts.TitleOpts(title="未来 7 天气温趋势"), 
+         yaxis_opts=opts.AxisOpts(name="℃"), 
+         tooltip_opts=opts.TooltipOpts(trigger="axis"))            # 鼠标悬停显示数值 
+ ) 
+ line.render("temp_trend.html") 
+ print("已生成 temp_trend.html") </code></pre>
+
+<p><strong>这里有个坑必须提前知道</strong>：pyecharts 默认从网上的 CDN 加载 echarts.js。<strong>演示机没网就是一片白屏</strong>，你会以为图画错了，其实是依赖没下载。</p>
+
+<p>现成项目里专门写了 <code>common/chart_export.py</code> 解决这个：把 echarts.js 拷到本地，再把 HTML 里的引用改成本地路径。你自己练的时候可以先不管，但<strong>交作业前一定要处理</strong>——你们要在实验室机器上演示。</p>
+
+<p><strong>验证</strong>：双击 <code>temp_trend.html</code>，能看到两条曲线和一条 0℃ 虚线。</p>
+
+<hr>
+
+<h1>第 6 步：生成出行建议（规则，不是 AI）</h1>
+
+<p><strong>为什么用规则不用模型</strong>：天气建议是可枚举的——“下雪→防滑”“零下→保暖”，写几条 if 就够了，上模型是过度设计。</p>
+
+<pre><code> # 取温度：缺失就是缺失，绝不用 0 顶替
+def _t(r, key):
+     v = r.get(key)
+     if v is None: return None
+     try: return float(v)
+     except (TypeError, ValueError): return None
+
+ RULES = [                                  # 顺序即优先级
+     (lambda r, hit: "冻雨" in (r.get("day_text") or ""), "冻雨", "落地成冰，非必要不驾车"),
+     (lambda r, hit: "雪" in (r.get("day_text") or ""),  "雨雪", "路面易结冰，穿防滑鞋"),
+     (lambda r, hit: "雨" in (r.get("day_text") or ""),  "降水", "携带雨具"),
+     # 组合规则：降水 且 低温 ≤0 才结冰
+     (lambda r, hit: hit & {"冻雨", "雨雪", "降水"}
+        and _t(r, "low_temp") is not None and _t(r, "low_temp") &lt;= 0,
+      "道路结冰", "路面可能结冰，驾车降速"),
+     # 两侧都有值才判温差，任一缺失就跳过
+     (lambda r, hit: _t(r, "high_temp") is not None
+        and _t(r, "low_temp") is not None
+        and _t(r, "high_temp") - _t(r, "low_temp") &gt;= 10,
+      "温差大", "昼夜温差超 10℃，洋葱式穿衣"),
+     (lambda r, hit: _t(r, "low_temp") is not None and _t(r, "low_temp") &lt;= 0,
+      "低温", "夜间跌破 0℃，注意保暖"),
+ ]
+ PENALTY = {"冻雨": 30, "雨雪": 25, "降水": 15, "道路结冰": 18, "温差大": 6, "低温": 5}
+
+ for _, r in df.iterrows():
+     tags, tips, hit = [], [], set()
+     for cond, tag, tip in RULES:
+         if cond(r, hit):                     # hit = 已命中的标签集合
+             tags.append(tag); tips.append(tip); hit.add(tag)
+     score = 92 - sum(PENALTY.get(t, 10) for t in tags)      # 基准 92 分
+     if r["day_text"] in ("晴", "多云"):
+         score += 8
+     print(r["date"], r["day_text"], max(0, min(100, score)), "；".join(tips) or "天气平稳") </code></pre>
+
+<p><strong>一个容易被忽略的设计</strong>（现成项目的注释里写了）：基准分取 <strong>92 而不是 100</strong>。因为郑州冬天七天里五六天都是“多云无降水”，如果基准 100 再扣分，全被截断成满分，看不出“阴天比晴天略差”。<strong>留 8 分头部空间，晴/多云才能顶到 95，阴天落 87，下雪落 60。</strong> 这种细节写进报告，老师一眼能看出你动过脑子。</p>
+
+<hr>
+
+<h1>第 7 步：把五步串成一个 <code>main.py</code></h1>
+
+<p>前面六步是散装的，最后按顺序串起来：</p>
+
+<pre><code> def run_once(): 
+     print("[1/5] 抓取");  data = get_json(URL, {"stationid": "57083"})["data"] 
+     print("[2/5] 清洗");  df, report = clean_daily(data["daily"]) 
+     print("[3/5] 入库");  n = save_to_db(df) 
+     print("[4/5] 画图");  render_charts(df) 
+     print("[5/5] 建议");  advice = build_advice(df) 
+     print(f"原始 {report['raw']} → 有效 {report['clean']}，入库 {n} 行") </code></pre>
+
+<p>跑：</p>
+
+<pre><code> .venv/Scripts/python.exe main.py </code></pre>
+
+<p><strong>串起来的好处</strong>：以后改任何一步，跑一次就能看到完整效果，不用手动一步步执行。</p>
+
+<hr>
+
+<h1>什么时候该拆成六个文件</h1>
+
+<p>单文件 60 行跑通之后，你会发现一个问题：<strong>清洗和画图混在一起，改图的时候要翻过一堆清洗代码</strong>。这时候才拆。</p>
+
+<p>拆的规则很简单——<strong>按“变了要改哪个文件”来分</strong>：</p>
+
+<table><thead><tr><th>文件</th><th>装什么</th><th>什么时候改它</th></tr></thead><tbody><tr><td><code>config.py</code></td><td>所有常量（URL、请求头、限速、阈值）</td><td>换城市、改间隔</td></tr><tr><td><code>fetcher.py</code></td><td>只负责抓</td><td>换数据源</td></tr><tr><td><code>clean.py</code></td><td>只负责洗</td><td>数据变脏了</td></tr><tr><td><code>db.py</code></td><td>只负责存</td><td>加字段</td></tr><tr><td><code>analyze.py</code></td><td>只负责画</td><td>换图</td></tr><tr><td><code>advice.py</code></td><td>只负责规则</td><td>改建议文案</td></tr><tr><td><code>main.py</code></td><td>只负责串联</td><td>加一步</td></tr></tbody></table>
+
+<p><strong>拆分的唯一标准</strong>：改一个需求时，只需要动一个文件。现成项目的三个课题就是靠这个原则共用一套骨架，换数据源只改 <code>fetcher.py</code>。</p>
+
+<hr>
+
+<h1>你现在就可以做的第一件事</h1>
+
+<pre><code> mkdir -p D:/learn-crawler &amp;&amp; cd D:/learn-crawler </code></pre>
+
+<p>把第 1 步那段代码存成 <code>step1.py</code>，用 <code>D:/crawler-course/.venv/Scripts/python.exe step1.py</code> 跑。<strong>看到郑州 7 天的温度打印出来，第一步就成功了。</strong></p>
+
+<p>卡住的话告诉我报什么错，或者把 <code>print(r.text[:300])</code> 的输出贴给我——我能立刻判断是被拦了、还是接口变了、还是参数写错了。</p>
+
+<p>要不要我把这套 7 步写成一份<strong>带详细注释、能直接跑的练习骨架</strong>（每个文件 30 行左右，留好 TODO 让你自己填），放进 <code>D:\learn-crawler</code>？那样你可以对着填空，比我干讲快得多。 [assistant · done #90 · session claude:436bcd8e-2ddd-4eed-8341-7aa8fa2de7a8]</p>
+<div class="practice"><h3>自己动手</h3>
+<ol>
+<li><strong>复现第 0 步的两次 curl</strong>（新建目录，别动现成项目）：<code>mkdir -p D:/learn-crawler &amp;&amp; cd D:/learn-crawler</code>，先 curl 页面看到「WEB 应用防火墙」页，再 curl 接口看到 JSON。<strong>亲手看到一次失败和一次成功，比读十遍文档记得牢。</strong></li>
+<li><strong>改城市</strong>：把 stationid 从 57083（郑州）改成 54511（北京）、58367（上海），各跑一次 step1.py，看输出的城市名和天气变不变。<strong>体会"换城市只改一个数"。</strong></li>
+<li><strong>找接口</strong>：浏览器打开那个页面 → F12 → Network → 选 Fetch/XHR → 刷新，找到返回 JSON 的那条请求。<strong>这个动作以后每个新网站都要做一次，值得现在练熟。</strong></li>
+<li><strong>故意不传 Referer</strong>：把 HEADERS 里的 Referer 删掉再跑一次，看接口还通不通。</li>
+</ol></div>
+</div>
+<div class="tut"><h3 class="tut-title">实战教程（二）：为什么打接口而不是页面</h3><p class="tut-desc">URL 结构拆解、网页的三层结构（骨架/行为/数据）、WAF 滑块验证的原理、接口 JSON 的完整结构。这是整个课题一的理论地基。</p><p><strong>页面不是核心，接口才是。</strong> 页面是给人看的“外壳”，接口是给程序用的“内核”；而外壳恰好被 WAF 挡住了。</p>
+
+<p>我刚刚实测了两条路径，差别很清楚：</p>
+
+<pre><code> 页面  https://weather.cma.cn/web/weather/57083.html 
+       → HTTP 200，10648 字节，标题「WEB 应用防火墙」 
+       → 正文只有：「当前正在对访问请求进行人机识别检测…向右滑动填充拼图」 
+       → 0 条天气数据 
+  
+ 接口  https://weather.cma.cn/api/weather/view?stationid=57083 
+       → HTTP 200，2180 字节，code=0 
+       → 7 天完整预报 + 实时观测 + 预警，全部结构化 </code></pre>
+
+<p><strong>所以：URL 里的 <code>57083</code> 才是核心，<code>.html</code> 那个文件只是它的展示形式。</strong></p>
+
+<hr>
+
+<h1>一、URL 结构拆解</h1>
+
+<pre><code> https://weather.cma.cn  /web/weather/  57083  .html 
+         └─ 域名 ─┘      └─ 路径 ─┘   └站号┘  └后缀┘ </code></pre>
+
+<table><thead><tr><th>段</th><th>含义</th><th>怎么改</th></tr></thead><tbody><tr><td><code>weather.cma.cn</code></td><td>中国气象局公共气象服务中心的域名</td><td>不变</td></tr><tr><td><code>/web/weather/</code></td><td>站点类型：网页版天气</td><td>不变</td></tr><tr><td><strong><code>57083</code></strong></td><td><strong>站号</strong>（Station ID），57083 = 郑州</td><td><strong>换城市只改这个数</strong></td></tr><tr><td><code>.html</code></td><td>后缀。<strong>注意：它是假的静态页</strong></td><td>不变</td></tr></tbody></table>
+
+<p><strong>关键点</strong>：<code>.html</code> 后缀会让人误以为这是一个静态文件，其实它是<strong>动态生成的</strong>。服务器收到请求后现查数据库、现拼 HTML 再返回。所以：</p>
+
+<li>你改 URL 里的 <code>57083</code> 为 <code>54511</code>（北京），页面内容就变成北京</li>
+<li>这不是三个不同的文件，而是<strong>同一个程序用不同参数跑三次</strong></li>
+
+<p><strong>站号怎么查</strong>：气象局用的是全国统一站号（WMO 编号），郑州 57083、北京 54511、上海 58367。想查别的城市，在官网首页搜城市名，地址栏里的那串数字就是。</p>
+
+<hr>
+
+<h1>二、页面的三层结构（这是你要理解的核心概念）</h1>
+
+<p>一个现代网页 = <strong>骨架 + 行为 + 数据</strong>，三层分离：</p>
+
+<pre><code> ① HTML 骨架   ← 服务器返回的这坨文本 
+       ↓ 浏览器解析 
+ ② JS 行为     ← &lt;script&gt; 标签里的代码，负责"去拿数据然后填进骨架" 
+       ↓ 执行时发起请求 
+ ③ 数据接口    ← /api/weather/view?stationid=57083 
+       ↓ 返回 JSON 
+    填回 HTML → 你看到完整页面 </code></pre>
+
+<p><strong>你 curl 拿到的是第①层（骨架）</strong>。而骨架里<strong>没有天气数据</strong>——数据在第③层，要等浏览器执行完第②层才会被填进去。</p>
+
+<p><strong>这就是为什么</strong>：</p>
+<li>你 curl 页面，拿不到数据（就算没 WAF 也拿不到，因为数据压根不在 HTML 里）</li>
+<li>你 curl 接口，一把拿到全部数据（因为数据本来就在这）</li>
+
+<hr>
+
+<h1>三、我实测看到的页面（被 WAF 拦下的样子）</h1>
+
+<pre><code> 长度：10648 字节 
+ 标题：WEB 应用防火墙 
+ 正文：当前正在对访问请求进行人机识别检测，请稍等片刻，即将为您加载访问页面 
+       确认  向右滑动填充拼图 </code></pre>
+
+<p><strong>这是一个“滑块验证”拦截页</strong>。它的逻辑是：</p>
+
+<li>服务器怀疑你是机器人</li>
+<li>返回一个带 JS 挑战的页面，让你滑动拼图</li>
+<li>滑对了，它给你发一个 Cookie，之后凭这个 Cookie 才能访问真页面</li>
+
+<p><strong>curl 过不了这一关</strong>——curl 不会“滑动拼图”。所以这条路对你关闭了。</p>
+
+<p>而接口<strong>不做这个校验</strong>，因为接口是给自家前端 JS 调用的，加验证会把自家网站搞挂。</p>
+
+<blockquote><strong>这个发现值得你记一辈子</strong>：网站防的是“人访问页面”，往往忘了“接口也是入口”。这就是「接口优先」原则的真正价值——<strong>它常常不是省事，而是绕过防护</strong>。</blockquote>
+
+<hr>
+
+<h1>四、接口的完整结构（这才是核心）</h1>
+
+<p>我把返回的 JSON 完整拆开给你看。<strong>记住这个结构，你后面所有代码都是围着它转的。</strong></p>
+
+<h2>顶层：三个键</h2>
+
+<pre><code> { 
+   "msg":  "success",     ← 文字状态 
+   "code": 0,             ← 数字状态，0 = 成功 
+   "data": { ... }        ← 真正的内容全在这里 
+ } </code></pre>
+
+<p><strong>为什么要有 <code>code</code></strong>：HTTP 200 只代表“服务器收到了请求”，不代表“业务成功”。这个站用 <code>code=0</code> 表示业务成功。<strong>所以你判断成功要两个条件都满足</strong>：</p>
+
+<pre><code> if r.status_code == 200 and payload["code"] == 0: </code></pre>
+
+<p>只判 HTTP 状态是初学者最常见的错——你会把 <code>{"code":1,"msg":"参数错误"}</code> 当成成功数据往下跑。</p>
+
+<h2>data 层：六个键</h2>
+
+<pre><code> "data": { 
+   "location":   { ... },   ← 站点信息 
+   "daily":      [ ... ],   ← 7 天预报（核心！） 
+   "now":        { ... },   ← 实时观测 
+   "jieQi":      "",        ← 节气（通常空） 
+   "alarm":      [ ... ],   ← 气象预警 
+   "lastUpdate": "2026/12/17 01:10"   ← 数据更新时间 
+ } </code></pre>
+
+<h2>location：站点信息</h2>
+
+<pre><code> { 
+   "id": "57083",              ← 站号，跟 URL 里那个一致 
+   "name": "郑州",              ← 城市名，用来做标题 
+   "path": "中国, 河南, 郑州",   ← 完整行政区划路径 
+   "longitude": 113.66, 
+   "latitude": 34.71, 
+   "timezone": 8               ← 时区，8 = 东八区 
+ } </code></pre>
+
+<p><strong>用途</strong>：<code>name</code> 直接拿来做图表标题，不用自己写死“郑州”。</p>
+
+<h2>daily：7 天预报（你 90% 的代码都在处理它）</h2>
+
+<p><strong>这是一个数组，7 个元素，每个元素 11 个字段</strong>：</p>
+
+<pre><code> { 
+   "date": "2026/12/16",              ← 日期，注意是斜杠不是横杠！ 
+   "high": 4.0,                       ← 白天最高温（数字，但可能是 null） 
+   "dayText": "多云",                  ← 白天天气现象（中文） 
+   "dayCode": 1,                      ← 白天天气代码（数字，见下表） 
+   "dayWindDirection": "南风",         ← 白天风向 
+   "dayWindScale": "微风",             ← 白天风力 
+   "low": -3.0,                       ← 夜间最低温 
+   "nightText": "晴",                  ← 夜间天气现象 
+   "nightCode": 0, 
+   "nightWindDirection": "南风", 
+   "nightWindScale": "微风" 
+ } </code></pre>
+
+<p><strong>注意字段是“成对”的</strong>：白天一套（<code>day<em></code>），夜间一套（<code>night</em></code>）。这不是冗余——郑州 12-19 那天白天“阴”、夜间“多云”，两个不一样。</p>
+
+<p><strong>三个必须知道的坑</strong>：</p>
+
+<p><strong>坑 1：日期是 <code>2026/12/16</code> 不是 <code>2026-12-16</code>。</strong></p>
+<p>如果你直接 <code>datetime.strptime(d["date"], "%Y-%m-%d")</code> 会报错。要么写 <code>%Y/%m/%d</code>，要么用 <code>pd.to_datetime()</code>（它会自动识别两种格式）。现成项目的 <code>clean.py</code> 用的就是后者。</p>
+
+<p><strong>坑 2：<code>high</code> / <code>low</code> 可能是 <code>null</code>。</strong></p>
+<p>不是所有天都有数据。直接 <code>int(d["high"])</code> 会崩。必须先判空。</p>
+
+<p><strong>坑 3：<code>dayText</code> 和 <code>dayCode</code> 是两个东西，别混用。</strong></p>
+<li><code>dayText</code> 是给人看的中文，可能变（“多云” / “阴” / “小雪”）</li>
+<li><code>dayCode</code> 是给机器用的数字，<strong>永远不变</strong></li>
+
+<table><thead><tr><th>code</th><th>含义</th><th>code</th><th>含义</th></tr></thead><tbody><tr><td>0</td><td>晴</td><td>13</td><td>阵雪</td></tr><tr><td>1</td><td>多云</td><td>14</td><td><strong>小雪</strong></td></tr><tr><td>2</td><td>阴</td><td>15</td><td>中雪</td></tr><tr><td>3</td><td>阵雨</td><td>16</td><td>大雪</td></tr><tr><td>4</td><td>雷阵雨</td><td>...</td><td>...</td></tr></tbody></table>
+
+<p><strong>建议</strong>：判断逻辑用 <code>dayCode</code>，显示给人看用 <code>dayText</code>。因为网站哪天把“小雪”改成“零星小雪”，用文字匹配的代码就废了，用 code 的照样跑。</p>
+
+<p>现成项目用的是文字匹配（<code>any(k in day_text for k in ("雪","冰粒","冻雨"))</code>）——能跑，但<strong>不如用 code 稳</strong>。这是你可以改进的地方，写进报告就是“对数据源稳定性的考虑”。</p>
+
+<h2>now：实时观测</h2>
+
+<pre><code> { 
+   "precipitation": 0.0, 
+   "temperature": -3.3,        ← 实时气温 
+   "pressure": 1013.0,         ← 气压 
+   "humidity": 86.0,           ← 湿度 
+   "windDirection": "9999",    ← ⚠️ 9999 = 无效值 
+   "windDirectionDegree": 9999.0, 
+   "windSpeed": 0.0, 
+   "windScale": "微风", 
+   "feelst": -5.4              ← 体感温度 
+ } </code></pre>
+
+<p><strong>坑 4：<code>windDirection</code> 是 <code>"9999"</code> 表示“没有风向数据”</strong>，不是“9999 度”。这是气象行业惯例，遇到 9999 / 999 这类哨兵值要当缺失处理。</p>
+
+<h2>alarm：气象预警（这个字段很有用）</h2>
+
+<pre><code> [ 
+   { 
+     "title": "河南省气象台发布道路结冰黄色预警[III级/较重]", 
+     "signaltype": "道路结冰", 
+     "signallevel": "黄色", 
+     "severity": "YELLOW", 
+     "effective": "2026/12/16 08:00" 
+   } 
+ ] </code></pre>
+
+<p><strong>用途</strong>：你的“出行建议”模块可以直接引用它。<strong>官方已经发了道路结冰预警，你的程序却只写了“注意保暖”，那就是漏了最关键的信息。</strong> 把预警纳入建议，是很好的加分点。</p>
+
+<hr>
+
+<h1>五、完整数据流图</h1>
+
+<pre><code> ┌─────────────────────────────────────────────────────┐ 
+ │  你 curl 页面 → WAF 拦截页（10KB，0 数据）  ✗        │ 
+ └─────────────────────────────────────────────────────┘ 
+  
+ ┌─────────────────────────────────────────────────────┐ 
+ │  浏览器打开页面                                       │ 
+ │     ① 下载 HTML 骨架（无数据）                        │ 
+ │     ② 执行 &lt;script&gt;                                  │ 
+ │     ③ 发请求 → /api/weather/view?stationid=57083     │ 
+ │     ④ 拿回 JSON                                      │ 
+ │     ⑤ 把数据填进骨架                                 │ 
+ │     ⑥ 你看到完整页面                                 │ 
+ └─────────────────────────────────────────────────────┘ 
+  
+ ┌─────────────────────────────────────────────────────┐ 
+ │  你的爬虫：跳过 ①②⑤⑥，直接做 ③④        ✓           │ 
+ │     请求接口 → 拿 JSON → 解析字段                     │ 
+ └─────────────────────────────────────────────────────┘ </code></pre>
+
+<p><strong>爬虫的本质就是“抄近路”</strong>：浏览器绕一大圈才拿到数据，你直接问那个给数据的接口要。</p>
+
+<hr>
+
+<h1>六、你自己怎么看到这一层（操作步骤）</h1>
+
+<p>这一步你必须自己动手做一次，因为<strong>换个网站还是这套方法</strong>。</p>
+
+<li>浏览器打开 <code>https://weather.cma.cn/web/weather/57083.html</code>（你自己打开不会被拦，真人能过）</li>
+<li>按 <strong>F12</strong> 打开开发者工具</li>
+<li>切到 <strong>Network（网络）</strong> 标签</li>
+<li>在筛选栏点 <strong>Fetch/XHR</strong>（只看接口请求，过滤掉图片、CSS）</li>
+<li>按 <strong>F5</strong> 刷新页面</li>
+<li>你会看到几条请求，找返回内容是 JSON 的那条</li>
+<li>点它 → 右侧 <strong>Preview（预览）</strong> 标签 → 能看到和上面一模一样的树形结构</li>
+<li>右键那条请求 → <strong>Copy → Copy as cURL</strong> → 粘到记事本，你就能看到它带了哪些请求头</li>
+
+<p><strong>做完这一步你会明白两件事</strong>：</p>
+<li>页面本身是空的，数据是 JS 后来填的</li>
+<li>接口地址、参数、请求头，全都能从浏览器里“抄”出来</li>
+
+<hr>
+
+<h1>七、回答你的问题：这是核心吗？</h1>
+
+<p><strong>分三层回答</strong>：</p>
+
+<table><thead><tr><th>层</th><th>是什么</th><th>是不是核心</th></tr></thead><tbody><tr><td><strong>URL 里的站号 <code>57083</code></strong></td><td>数据的“主键”，换城市只改它</td><td>✅ <strong>是核心</strong>，这是你要抓什么</td></tr><tr><td><strong>接口 <code>/api/weather/view</code></strong></td><td>数据的真正来源，无 WAF、结构化</td><td>✅ <strong>是核心</strong>，这是你怎么抓</td></tr><tr><td><strong>页面 <code>.html</code></strong></td><td>数据的展示形式，被 WAF 挡着</td><td>❌ <strong>不是核心</strong>，可以完全不碰</td></tr></tbody></table>
+
+<p><strong>所以你的代码里根本不需要出现 <code>.html</code> 那个 URL</strong>，除了一个地方——<code>Referer</code> 请求头。伪装成“从页面点进来”能降低被拦的概率：</p>
+
+<pre><code> HEADERS = { 
+     "User-Agent": "...Chrome/131...", 
+     "Referer": "https://weather.cma.cn/web/weather/57083.html",   # ← 唯一需要它的地方 
+ } </code></pre>
+
+<hr>
+
+<h1>八、这个结构在整个项目里的位置</h1>
+
+<pre><code> 【第 0 步】确认数据能拿到        ← 你现在在这一步 
+      ↓ 
+ 【第 1 步】抓 → 打印              ← 打接口，解析 data.daily 
+      ↓ 
+ 【第 2 步】限速 + 重试            ← 保护这个接口别把你封了 
+      ↓ 
+ 【第 3 步】清洗                   ← 处理斜杠日期、null 温度、9999 哨兵值 
+      ↓ 
+ 【第 4 步】入库                   ← 唯一键 (站号, 日期) 
+      ↓ 
+ 【第 5 步】画图                   ← daily 的 high/low/date 
+      ↓ 
+ 【第 6 步】建议                   ← 用 dayCode + alarm </code></pre>
+
+<p><strong>接口结构搞清楚了，后面六步都是“对着字段写代码”</strong>，没有新的认知负担。</p>
+
+<hr>
+
+<p>要不要我给你一个<strong>「接口结构速查卡」</strong>——把上面所有字段、坑、对应的处理代码写成一页 markdown，你写代码时直接对着查？或者你现在就照着第 1 步跑一遍，跑通了贴报错给我看。 [assistant · done #92 · session claude:436bcd8e-2ddd-4eed-8341-7aa8fa2de7a8]</p>
+<div class="practice"><h3>自己动手</h3>
+<ol>
+<li><strong>量一下外壳有多大</strong>：把两边的响应都存下来对比——页面 10648 字节全是 WAF 挑战，接口 2180 字节全是有效数据。<strong>字节数就是"值不值"的直观证据。</strong></li>
+<li><strong>把接口 JSON 完整打出来</strong>：<code>curl -s -H "User-Agent: Mozilla/5.0" "https://weather.cma.cn/api/weather/view?stationid=57083" | python -m json.tool</code>，对着本篇的"接口完整结构"逐个字段核对。</li>
+<li><strong>找页面的接口</strong>：在第 ① 层（HTML 骨架）里搜 <code>daily</code>、搜 <code>api</code>——你会发现骨架里根本没有数据。<strong>这就是"curl 页面拿不到数据"的实证。</strong></li>
+<li><strong>试另一个站号</strong>：把 57083 改成 99999，看接口返回什么（code 不是 0）。<strong>数据源返回错误时是有结构的，不是崩溃。</strong></li>
+</ol></div>
+</div>
+<div class="tut"><h3 class="tut-title">实战教程（三）：第 4 步 入库（存储层）</h3><p class="tut-desc">为什么用数据库而不是 CSV、两张表两种写入策略、幂等 upsert 的原理与实现。</p><h1>第 4 步：入库（存储层）</h1>
+
+<p>先看结果，确认你要写入的目标是对的：</p>
+
+<pre><code> forecast_daily   7 行   ← 7 天预报，每天一行 
+ observation      6 行   ← 实时观测，跑一次多一行 </code></pre>
+
+<p>两张表，两种完全不同的写入策略。<strong>这是这一步唯一要理解的核心</strong>。</p>
+
+<hr>
+
+<h2>一、为什么不用 CSV，要用数据库</h2>
+
+<p>你可能会想：把数据写成 CSV 不是更简单吗？对 7 天数据来说确实更简单。但只要多跑几次，问题就会出现：</p>
+
+<pre><code> 第 1 次跑：2026-12-16 多云 4/-3 
+ 第 2 次跑：2026-12-16 多云 4/-3     ← 同一天，又来一条 
+ 第 3 次跑：2026-12-16 小雪 2/-2     ← 预报变了 </code></pre>
+
+<p>CSV 只能不断追加，跑三天就有 21 行，其中 14 行是重复的。<strong>你需要「同一天只保留最新一条」的能力</strong>，这正是数据库唯一键的作用。</p>
+
+<hr>
+
+<h2>二、两张表，两种策略</h2>
+
+<h3><code>forecast_daily</code>：唯一键 + 覆盖</h3>
+
+<pre><code> PRIMARY KEY (station_id, forecast_date) </code></pre>
+
+<p>主键是<strong>站号 + 日期</strong>的组合。意思是：郑州 12-16 这一天，全表只能存在一行。</p>
+
+<p>这里没有使用自增 id，因为「郑州 12-16 的天气」本身就是唯一标识，不需要额外的编号。</p>
+
+<p>写入时用 <code>ON CONFLICT ... DO UPDATE</code>（<code>db.py:66-90</code>）：</p>
+
+<pre><code> INSERT INTO forecast_daily (...) VALUES (...) 
+ ON CONFLICT(station_id, forecast_date) DO UPDATE SET 
+     high_temp=excluded.high_temp, 
+     low_temp=excluded.low_temp, 
+     ... </code></pre>
+
+<p><strong>执行过程</strong>：</p>
+
+<li>这条记录不存在 → 插入（INSERT）</li>
+<li>这条记录已存在 → 用新值覆盖旧值（UPDATE）</li>
+
+<p><code>excluded</code> 是 SQLite/PostgreSQL 的关键字，指「本次想要插入的那一行」。</p>
+
+<p><strong>所以同一个脚本跑 100 次，表里永远只有 7 行</strong>，但内容会跟着预报更新。这叫<strong>幂等</strong>（idempotent）：重复执行不产生副作用。</p>
+
+<h3><code>observation</code>：自增 id + 追加</h3>
+
+<pre><code> id INTEGER PRIMARY KEY AUTOINCREMENT </code></pre>
+
+<p>实时观测完全不同：<strong>每次观测都是一条新记录，都要保留</strong>。早上 7 点 8℃，晚上 7 点 -2℃，这是两条不同的信息，不能覆盖。</p>
+
+<p>所以这里使用自增 id，用 <code>INSERT</code> 直接追加。跑 6 次就有 6 行。</p>
+
+<hr>
+
+<h2>三、为什么要分两张表</h2>
+
+<table><thead><tr><th></th><th>forecast_daily</th><th>observation</th></tr></thead><tbody><tr><td>数据性质</td><td>预报（对未来 7 天的预测）</td><td>观测（此刻的实测）</td></tr><tr><td>主键</td><td>站号 + 日期</td><td>自增 id</td></tr><tr><td>写入策略</td><td>覆盖</td><td>追加</td></tr><tr><td>保留多久</td><td>只留最新预报</td><td>全部保留</td></tr></tbody></table>
+
+<p>因为预报会变（今天说明天晴，明天说明天下雪），而观测不会变（昨天下午 3 点就是 8℃）。这两类数据的生命周期完全不同，如果混在一张表里，要么把观测覆盖掉，要么把预报搞成几十条重复。</p>
+
+<hr>
+
+<h2>四、<code>fetched_at</code> 字段：为什么必须有</h2>
+
+<pre><code> fetched_at TEXT NOT NULL   -- 本次采集时间 </code></pre>
+
+<p>它记录的是「<strong>我是什么时候拿到的这条数据</strong>」，不是「这条数据是哪天的」。</p>
+
+<p>有了它你才能回答这些问题：</p>
+
+<li>12-16 那天我上午查说 12-18 晴，下午查说 12-18 雪，预报改了几次？</li>
+<li>上次成功采集是什么时候？是不是已经两天没跑了？</li>
+
+<p><strong>没有这个字段，数据库就只是一张快照，无法回溯。</strong></p>
+
+<hr>
+
+<h2>五、代码逐行</h2>
+
+<pre><code> def upsert_forecast(rows: list[dict]) -&gt; int: 
+     if not rows:                      # 空列表直接返回，不拼 SQL 
+         return 0 
+     sql = text("""...""")             # text() 让 sqlalchemy 认识这是原生 SQL 
+     with get_engine().begin() as conn: # begin() = 自动开事务，成功提交、异常回滚 
+         conn.execute(sql, rows)        # rows 是 list[dict]，批量绑定参数 
+     return len(rows) </code></pre>
+
+<p>四个要点：</p>
+
+<p><strong>① <code>text()</code> 包裹</strong></p>
+
+<p>sqlalchemy 默认让你用 Python 对象拼 SQL，但有时直接写 SQL 更清楚。<code>text()</code> 就是把原生 SQL 标记出来。</p>
+
+<p><strong>② <code>:station_id</code> 是参数占位符</strong></p>
+
+<p>不是字符串拼接。<code>conn.execute(sql, rows)</code> 时，字典里 <code>station_id</code> 的值会安全地填入。<strong>永远不要用 f-string 拼 SQL</strong>，那是 SQL 注入的来源。</p>
+
+<p><strong>③ <code>rows</code> 直接是 <code>list[dict]</code></strong></p>
+
+<p><code>main.py:39</code> 传进来的是 <code>df.to_dict("records")</code>，一个字典列表。sqlalchemy 支持一次性批量绑定，7 行一条 SQL 就搞定，不用循环 7 次。</p>
+
+<p><strong>④ <code>with ... begin()</code> 是事务</strong></p>
+
+<p>要么 7 行全部写入，要么一行都不写。中间报错会回滚，不会留下 3 行脏数据。</p>
+
+<hr>
+
+<h2>六、自己验证（两分钟）</h2>
+
+<p><strong>验证一：跑两次，行数不变</strong></p>
+
+<pre><code> cd D:/crawler-course/topic1_weather/src 
+ ../../.venv/Scripts/python.exe -c " 
+ import db, sqlite3 
+ db.init_schema() 
+ print('跑之前:', sqlite3.connect('../data/weather.db').execute('select count(*) from forecast_daily').fetchone()) 
+ " </code></pre>
+
+<p>然后跑一次完整流程，再查一次。<strong>数字应该还是 7。</strong></p>
+
+<p><strong>验证二：直接查库看内容</strong></p>
+
+<pre><code> cd D:/crawler-course/topic1_weather 
+ .venv/Scripts/python.exe -c " 
+ import sqlite3 
+ c = sqlite3.connect('data/weather.db') 
+ for r in c.execute('select forecast_date, high_temp, low_temp, day_text, fetched_at from forecast_daily order by forecast_date'): 
+     print(r) 
+ " </code></pre>
+
+<p>实际输出（我刚查的）：</p>
+
+<pre><code> ('2026-12-16', 4, -3, '多云', '2026-12-16 23:44:11') 
+ ('2026-12-17', 8, -1, '阴',   '2026-12-16 23:44:11') 
+ ('2026-12-18', 2, -2, '小雪', '2026-12-16 23:44:11') 
+ ... </code></pre>
+
+<blockquote>⚠️ 你在 Windows 命令行里跑可能会看到 <code>Сѩ</code> 这样的乱码。<strong>那是控制台用 GBK 渲染中文造成的，数据本身没有损坏</strong>。用 Python 打印或写进文件都是正常的中文。</blockquote>
+
+<p><strong>验证三：看幂等是否真生效</strong></p>
+
+<p>手动改一行数据，再跑一次流程，看它是否被覆盖回来：</p>
+
+<pre><code> c.execute("update forecast_daily set high_temp=999 where forecast_date='2026-12-16'") 
+ c.commit() </code></pre>
+
+<p>跑一次 <code>main.py</code>，再查——应该恢复成 4。<strong>这就证明 <code>ON CONFLICT DO UPDATE</code> 在工作。</strong></p>
+
+<hr>
+
+<h2>七、这一步最容易犯的三个错</h2>
+
+<table><thead><tr><th>错误</th><th>后果</th><th>正确做法</th></tr></thead><tbody><tr><td>用 f-string 拼 SQL</td><td>SQL 注入，字段里有引号就报错</td><td>用 <code>:name</code> 占位符 + 字典绑定</td></tr><tr><td>主键设成自增 id</td><td>重复跑 100 次有 700 行</td><td>业务唯一键做联合主键</td></tr><tr><td>只判 <code>rows</code> 不为空就写</td><td>数据里混了 <code>None</code> 会写进去</td><td>清洗阶段就该处理掉（第 3 步做了）</td></tr></tbody></table>
+
+<hr>
+
+<p><strong>第 4 步到此结束。</strong> 核心一句话：<strong>预报是「每天只有一条、要覆盖」，观测是「每次都要留、要追加」；两者的区别决定了主键和写入方式。</strong></p>
+
+<p>要我接着讲<strong>第 5 步：出图</strong>（<code>analyze.py</code>，pyecharts 怎么把 DataFrame 变成那三张 HTML 图）吗？ [assistant · done #118 · session claude:f02d59ee-8fa1-4bfe-84f0-75156d1a0147]</p>
+<div class="practice"><h3>自己动手</h3>
+<ol>
+<li><strong>看幂等的效果</strong>：连跑两次 main.py，看 forecast_daily 行数不变（现在 8 行：接口给 7 天 + 昨天那条）、forecast_history 也是 8 行（同一个采集日不新增），而 observation 可能多几行。<strong>覆盖写与追加写的区别，数字自己会说话。</strong></li>
+<li><strong>用 SQL 查</strong>：<code>cd D:/crawler-course/topic1_weather &amp;&amp; ../.venv/Scripts/python.exe -c "import sqlite3; c=sqlite3.connect('data/weather.db'); [print(r) for r in c.execute('SELECT forecast_date, high_temp, low_temp, day_text FROM forecast_daily ORDER BY forecast_date')]"</code>，对照第 4 步的输出看两张表各是什么。</li>
+<li><strong>看历史表</strong>：<code>cd D:/crawler-course/topic1_weather &amp;&amp; ../.venv/Scripts/python.exe -c "import sqlite3; c=sqlite3.connect('data/weather.db'); [print(r) for r in c.execute('SELECT forecast_date, fetched_date, day_text, lead_days FROM forecast_history ORDER BY forecast_date')]"</code>——现在 8 行的 fetched_date 都是 2026-12-17。等明天再跑一次，这张表才会有第二个采集日，漂移分析才 ready。</li>
+<li><strong>试试冲突</strong>：手动 UPDATE 一行的 high_temp，再跑 main.py，看它被覆盖回去。</li>
+</ol></div>
+</div>
+<div class="tut"><h3 class="tut-title">实战教程（四）：第 5 步 出图（可视化层）</h3><p class="tut-desc">pyecharts 的三步工作原理、add_xaxis/add_yaxis/set_global_opts 各自负责什么、两处容易出错的地方。</p><h1>第 5 步：出图（可视化层）</h1>
+
+<p>三张图，三个文件，三种图型。这一步的核心是：<strong>把 DataFrame 里的列原样放进图表配置</strong>。听起来简单，但有两处容易出错。</p>
+
+<hr>
+
+<h2>一、pyecharts 的工作原理</h2>
+
+<pre><code> Line().add_xaxis(dates).add_yaxis("最高气温", values).set_global_opts(...).render("x.html") </code></pre>
+
+<p>三件事：</p>
+
+<table><thead><tr><th>动作</th><th>作用</th></tr></thead><tbody><tr><td><code>add_xaxis</code></td><td>X 轴放什么（这里是日期）</td></tr><tr><td><code>add_yaxis</code></td><td>Y 轴放什么（这里是一组数值 + 一个名字）</td></tr><tr><td><code>set_global_opts</code></td><td>标题、坐标轴名、提示框、标线</td></tr><tr><td><code>render</code></td><td>生成一个 HTML 文件</td></tr></tbody></table>
+
+<p>生成的 HTML 里内嵌一份 JSON 数据 + 一份 echarts.js，浏览器打开就画出来。<strong>不需要服务器、不需要 Python 再跑</strong>。</p>
+
+<hr>
+
+<h2>二、图一：气温趋势双折线（<code>analyze.py:24</code>）</h2>
+
+<pre><code> Line(init_opts=opts.InitOpts(width="1000px", height="420px")) 
+     .add_xaxis(dates)                                  # 7 个日期 
+     .add_yaxis("最高气温", df["high_temp"].tolist(), is_smooth=True, ...) 
+     .add_yaxis("最低气温", df["low_temp"].tolist(), is_smooth=True, ...) </code></pre>
+
+<p><strong>关键点：<code>add_yaxis</code> 调用两次，就在同一张图上画两条线。</strong> 这是最容易搞错的地方：很多人以为要建两个 Line 对象再合并，其实不用；同一个对象连续调用两次，它自己会叠上去。</p>
+
+<p>三个细节：</p>
+
+<p><strong>① <code>is_smooth=True</code></strong></p>
+
+<p>让折线变成平滑曲线。对 7 天数据来说其实<strong>没必要</strong>：真实气温是离散的点，平滑会制造出「中间某天 3℃」这种不存在的值。这是美化大于准确的取舍。课程演示好看，但做数据分析时该关掉。</p>
+
+<p><strong>② <code>markpoint</code> 标出极值</strong></p>
+
+<pre><code> markpoint_opts=opts.MarkPointOpts( 
+     data=[opts.MarkPointItem(type_="max", name="最高")]) </code></pre>
+
+<p><code>type_="max"</code> 会自动找出这组数据里的最大值，并在那个点上打一个标记。你不需要自己算 <code>df["high_temp"].max()</code>。</p>
+
+<p><strong>③ <code>markline</code> 画冰点线</strong></p>
+
+<pre><code> markline_opts=opts.MarkLineOpts( 
+     data=[opts.MarkLineItem(y=0, name="冰点")]) </code></pre>
+
+<p><code>y=0</code> 是在 Y 轴 0 的位置画一条横线。<strong>为什么重要</strong>：0℃ 是结冰的分界，图上有了这条线，一眼就能看出哪几天夜间会结冰。这就是「图比表强」的地方：表格里 <code>-3, -1, -2, -3</code> 你得自己比较，图上直接就在线下面。</p>
+
+<hr>
+
+<h2>三、图二：天气现象饼图（<code>analyze.py:47</code>）</h2>
+
+<pre><code> counts: dict[str, int] = {} 
+ for col in ("day_text", "night_text"): 
+     for v in df[col].dropna(): 
+         counts[v] = counts.get(v, 0) + 1 </code></pre>
+
+<p><strong>这是本步唯一一段「自己写逻辑」的代码</strong>，因为 pyecharts 只负责画，不负责统计。</p>
+
+<p>逐层看：</p>
+
+<pre><code> df[col].dropna()          # 去掉 None，否则 "None" 会被当成一种天气 
+ counts.get(v, 0) + 1      # 有就 +1，没有就从 0 开始 </code></pre>
+
+<p><strong>为什么白天夜间要合并计数</strong>：7 天 × 2（白天 + 夜间）= 最多 14 个现象。如果只统计白天，7 条数据画饼图太单薄。合并后能看出「多云 5 次、阴 4 次、晴 3 次」这种分布。</p>
+
+<p><strong><code>radius=["35%", "62%"]</code></strong></p>
+
+<p>环形图。内圈 35% 空出来，外圈到 62%。比实心饼图好看，而且中间可以放总数（这个项目没放，可以自己加）。</p>
+
+<p><strong><code>sorted(counts.items(), key=lambda kv: -kv[1])</code></strong></p>
+
+<p>按次数从多到少排。<code>-kv[1]</code> 是降序的写法（对次数取负再升序 = 原序降序）。不排的话饼图扇区顺序是字典插入顺序，看起来很乱。</p>
+
+<hr>
+
+<h2>四、图三：出行适宜度条形图（<code>analyze.py:65</code>）</h2>
+
+<pre><code> dates = [a["date"][5:] for a in advice]     # "2026-12-16" → "12-16" 
+ scores = [a["score"] for a in advice] </code></pre>
+
+<p><strong><code>a["date"][5:]</code> 是切片</strong>：去掉前 5 个字符 <code>2026-</code>，只留 <code>12-16</code>。因为 7 个日期年份都一样，X 轴写全 <code>2026-12-16</code> 会挤成一团。</p>
+
+<p><code>markline y=80</code> 是「良好线」——这是<strong>业务含义</strong>，不是装饰：80 分以上算适合出行。有了这条线，哪几天不达标一眼可见。</p>
+
+<p><strong>数据来源不同</strong>：前两张图的输入是 DataFrame（来自数据库），这张图的输入是 <code>advice</code> 列表（来自 <code>advice.py</code> 的业务规则）。<strong>图不关心数据从哪来，只关心长什么样。</strong></p>
+
+<hr>
+
+<h2>五、隐藏的关键步骤：离线化</h2>
+
+<p>看 <code>analyze.py:20</code>：</p>
+
+<pre><code> def _write(chart, name: str) -&gt; str: 
+     return render_offline(chart, config.OUTPUT_DIR, name) </code></pre>
+
+<p>这里没有直接调用 <code>chart.render()</code>，而是使用 <code>common/chart_export.py</code> 里的 <code>render_offline()</code>。</p>
+
+<p><strong>为什么</strong>：pyecharts 生成的 HTML 里写的是：</p>
+
+<pre><code> &lt;script src="https://assets.pyecharts.org/assets/v5/echarts.min.js"&gt;&lt;/script&gt; </code></pre>
+
+<p>它从 CDN 加载绘图库。<strong>没网 = 一张白纸。</strong></p>
+
+<p>课程汇报要在教室电脑上演示、报告要拷给别人，那台机器很可能没网。所以 <code>render_offline</code> 做了一件事：</p>
+
+<pre><code> html = path.read_text() 
+ html = _ECHARTS_CDN.sub("assets/echarts.min.js", html)   # 换成相对路径 
+ path.write_text(html) </code></pre>
+
+<p>把 CDN 地址替换成本地 <code>assets/echarts.min.js</code>。那个 1.1MB 的文件从本机已有项目里复制过来（<code>chart_export.py:19-23</code> 列了三个候选路径）。</p>
+
+<p><strong>这是一个很实际的工程决策</strong>：库不打包进版本库（1.1MB 太重），但运行时保证本地有一份。</p>
+
+<hr>
+
+<h2>六、验证（1 分钟）</h2>
+
+<pre><code> cd D:/crawler-course/topic1_weather 
+ ls -la output/ </code></pre>
+
+<p>应该看到：</p>
+
+<pre><code> temp_trend.html     9.3 KB 
+ weather_pie.html    5.4 KB 
+ advice_bar.html     6.7 KB 
+ assets/echarts.min.js   1.1 MB </code></pre>
+
+<p><strong>关键检查：HTML 只有几 KB，但 assets 有 1.1MB。</strong> 如果 HTML 是几百 KB，说明 echarts 被内嵌进去了（pyecharts 的另一种模式）；如果 HTML 里有 <code>https://assets.pyecharts.org</code>，说明离线化没成功。</p>
+
+<p>验证离线化：</p>
+
+<pre><code> grep -o "assets/echarts.min.js\|https://assets.pyecharts.org" output/temp_trend.html </code></pre>
+
+<p>应该输出 <code>assets/echarts.min.js</code>。</p>
+
+<p>然后<strong>断网</strong>双击打开 <code>temp_trend.html</code>。图能出来 = 离线化成功。这个验证必须做，因为「有网时看不出区别」。</p>
+
+<hr>
+
+<h2>七、这一步的取舍与常见错误</h2>
+
+<table><thead><tr><th>决定</th><th>好处</th><th>代价</th></tr></thead><tbody><tr><td><code>is_smooth=True</code></td><td>好看</td><td>曲线经过的点不是真实数据</td></tr><tr><td>三张图分开</td><td>每张图只讲一件事</td><td>打开三个文件</td></tr><tr><td>用 pyecharts 不用 matplotlib</td><td>交互式（鼠标悬停看数值）、能嵌网页</td><td>必须依赖 JS，离线要额外处理</td></tr><tr><td>环形图不显示总数</td><td>干净</td><td>观众得自己加总</td></tr></tbody></table>
+
+<p>常见错误：</p>
+
+<li><strong><code>df["col"].tolist()</code> 里有 <code>None</code></strong> → echarts 会断线或报错，必须先 <code>fillna</code> 或 <code>dropna</code></li>
+<li><strong>忘了 <code>_write</code> 直接 <code>chart.render()</code></strong> → 有网能看，断网白屏</li>
+<li><strong>日期用完整格式</strong> → X 轴标签重叠，可读性下降</li>
+
+<hr>
+
+<h2>八、核心总结</h2>
+
+<p><strong>可视化层的职责边界很清楚</strong>：输入是干净的 DataFrame 或列表，输出是 HTML 文件，中间不碰网络、不碰数据库。所以你可以拿任何来源的数据喂给它。</p>
+
+<p>三张图分别回答三个问题：</p>
+
+<table><thead><tr><th>图</th><th>回答什么</th></tr></thead><tbody><tr><td>气温趋势</td><td>这几天冷暖怎么变？哪天会结冰？</td></tr><tr><td>天气现象分布</td><td>这周主要是晴还是阴？</td></tr><tr><td>适宜度评分</td><td>哪天适合出门？</td></tr></tbody></table>
+
+<hr>
+
+<p><strong>第 5 步结束。</strong> 下一步是<strong>第 6 步：业务规则</strong>（<code>advice.py</code>），那 9 条阈值规则和扣分权重怎么设计的；这是整个项目最有「思考含量」的部分，也是答辩时老师最容易问的地方。要继续吗？ [assistant · done #120 · session claude:f02d59ee-8fa1-4bfe-84f0-75156d1a0147]</p>
+<div class="practice"><h3>自己动手</h3>
+<ol>
+<li><strong>改图</strong>：把 temp_trend.html 里的标题改成"我的气温图"，把图例移到左下角，重跑 main.py 看效果。<strong>pyecharts 的每个 set_global_opts 参数都有对应的图形位置，动手试一次就记住了。</strong></li>
+<li><strong>确认离线</strong>：打开生成的 HTML，搜 <code>assets.pyecharts.org</code>——应该是 0 处，搜 <code>assets/echarts.min.js</code>——应该是 1 处。</li>
+<li><strong>断网打开</strong>：关掉网络双击 HTML，能渲染就说明离线化成功。<strong>这是汇报现场的实况。</strong></li>
+<li><strong>看数据从哪来</strong>：在 temp_trend 的 HTML 里搜 <code>forecast_date</code>，能看到 7 个日期被写进了 JS 变量。<strong>图表的数据就是 DataFrame 的列，没别的魔法。</strong></li>
+</ol></div>
+</div>
+<div class="tut"><h3 class="tut-title">实战教程（五）：第 6 步 业务规则（整个项目最需要思考的部分）</h3>
+<p class="tut-desc">评分怎么来的、规则表怎么读、为什么基准是 92 不是 100。这一篇按升级后的代码讲——规则签名 cond(row, hit)、道路结冰规则、显式判 None，都是这次升级新改的。</p>
+
+<h3>先看实际跑出来的评分（2026-12-17 采集）</h3>
+<pre><code>12-17 阴    ['低温']                 87
+12-18 小雪  ['雨雪','道路结冰','低温']  44   ← 最差
+12-19 阴    ['低温']                 87
+12-20 晴    ['低温']                 95
+12-21 多云  ['低温']                 95
+12-22 多云  ['低温']                 95
+12-23 多云  ['低温']                 95</code></pre>
+<p>三个分数档次：95 / 87 / 44。<strong>为什么是这三个数，而不是别的？</strong>这就是这一步要讲的。</p>
+
+<h3>一、规则表：12 条阈值规则</h3>
+<p>advice.py 的核心是一个元组列表，每条规则由三部分构成：</p>
+<pre><code>(条件函数, 标签, 建议文案)</code></pre>
+<p>升级后的条件函数签名是 <code>cond(row, hit)</code>——多了一个 <code>hit</code> 参数，它是"这条规则之前，已经命中了哪些标签"的集合。为什么需要它，看完第二节就明白。</p>
+<pre><code>(lambda r, hit: _is_snow(r),
+ "雨雪", "有降雪，路面易结冰，建议穿防滑鞋并预留通勤时间"),</code></pre>
+<p>逐层拆解：</p>
+<table><thead><tr><th>部分</th><th>作用</th><th>例子</th></tr></thead><tbody>
+<tr><td>条件函数</td><td>接收一行数据 + 已命中集合，返回 True/False</td><td><code>lambda r, hit: _is_snow(r)</code></td></tr>
+<tr><td>标签</td><td>命中后打上的记号，决定扣几分</td><td><code>"雨雪"</code></td></tr>
+<tr><td>建议文案</td><td>给人看的行动建议，直接进报告</td><td><code>"有降雪，路面易结冰…"</code></td></tr>
+</tbody></table>
+<p>判断天气现象靠<strong>关键词匹配</strong>，不是精确相等：<code>"雪" in _text(r)</code> 能同时命中"小雪""中雪""大雪""雨夹雪"。这是刻意的——接口返回的天气现象有十几种写法，逐个枚举必然漏。</p>
+
+<h3>二、规则顺序就是优先级，hit 就是"别重复扣分"</h3>
+<p>规则按列表顺序逐条试，先命中的先落。<strong>顺序不是随便排的</strong>：</p>
+<pre><code>冻雨 → 雨雪 → 雷阵雨 → 降水 → 道路结冰 → 霾 → 雾 → 温差大 → 高温 → 严寒 → 低温 → 大风</code></pre>
+<p>最危险的（冻雨）排最前，最有把握的判断（关键词明确的）排前面。越靠后的规则越泛（"低温"比"严寒"泛），必须排在更具体的规则后面。</p>
+<p><code>hit</code> 参数解决的是<strong>同一现象被扣两次分</strong>的问题。这次升级前有个真实 bug：</p>
+<pre><code>旧版：冻雨 → 命中"雨雪"（含"雪"字），扣 25
+      冻雨 → 又命中"降水"（含"雨"字），再扣 15
+      实测得分 47，同样的天气，"中雪"只扣 25——冻雨反而比中雪得分高？荒谬。</code></pre>
+<p>修复方式：降水规则的条件里写 <code>not (hit &amp; {"冻雨", "雷阵雨"})</code>——冻雨和雷阵雨已经把"雨"类覆盖了，泛化的降水规则就跳过。这就是 <code>hit</code> 存在的意义：<strong>每条规则都能看到"前面已经判过了什么"，避免同一场雨被算两遍。</strong></p>
+
+<h3>三、基准 92 而不是 100：留出区分度</h3>
+<p>郑州冬季七天里五六天都是"晴/多云"。如果基准取 100 再扣分，这些天全部顶到 100 分——满分截断让它们<strong>看不出差别</strong>（阴天明明比晴天差一点）。</p>
+<p>所以基准取 92，晴/多云 <strong>+8</strong>：</p>
+<table><thead><tr><th>天气</th><th>计算</th><th>得分</th></tr></thead><tbody>
+<tr><td>晴 / 多云（低温 -3℃）</td><td>92 + 8 - 5(低温)</td><td><strong>95</strong></td></tr>
+<tr><td>阴（低温 -1℃）</td><td>92 - 5(低温)</td><td><strong>87</strong></td></tr>
+<tr><td>小雪 + 低温</td><td>92 - 25(雨雪) - 18(道路结冰) - 5(低温)</td><td><strong>44</strong></td></tr>
+</tbody></table>
+<p>三个档次拉开 8 分、51 分的差距——这就是"区分度"。87 分的阴天和 95 分的晴天，用户一眼知道该挑哪天搬家。</p>
+<p><strong>为什么低温只扣 5 分？</strong>冬季郑州天天零下，如果低温扣 20，七天全是低分，评分失去意义。权重按"对出行的实际阻碍"排：冻雨 30 &gt; 雨雪 25 &gt; 严寒 20 &gt; 雷阵雨 22 &gt; 道路结冰 18 &gt; 降水 15 &gt; …&gt; 低温 5。<strong>常见的不代表该重罚，罕见且致命的才重罚。</strong></p>
+
+<h3>四、None 绝不顶替 0：一个真实翻过的坑</h3>
+<pre><code>旧版：r.get("high_temp") or 0     # None 变成 0</code></pre>
+<p>这行的本意是"取不到就当 0"，但 temperature 缺失时它造出假数据：</p>
+<ul>
+<li>最低温 None → 被当成 0℃ → 命中"低温"规则，白白扣 5 分</li>
+<li>高温 None 被当 0℃，与真实最低温 -10℃ 相减 → 造出"温差 10℃"→ 又扣 6 分</li>
+</ul>
+<p><strong>数据里"没有"和"是 0"是两回事。</strong>修复后的 <code>_t()</code> 函数显式判 None：取不到就返回 None，规则里先判 <code>is not None</code> 再比较——判不了就不判，绝不猜。</p>
+
+<h3>五、道路结冰：单条件判不了，必须组合</h3>
+<p>冬季最危险的情况是"有降水且低温 ≤0"——路面结冰。但旧版规则表里完全没有它，因为：</p>
+<ul>
+<li>只看"有降水"：夏天也下雨，不能说结冰</li>
+<li>只看"低温"：晴天零下也结不了冰</li>
+</ul>
+<p>升级后的规则把两个条件<strong>组合</strong>起来：</p>
+<pre><code>(lambda r, hit: _has_precip(hit)
+ and _t(r, "low_temp") is not None and _t(r, "low_temp") &lt;= 0,
+ "道路结冰", "降水叠加剧烈降温，路面可能结冰，驾车降速并保持车距"),</code></pre>
+<p>12-18 的小雪正好命中：雨雪（25）+ 道路结冰（18）+ 低温（5）= 44 分，比单纯"小雪"低得多——因为它真的是那天最危险的情况。</p>
+
+<h3>六、把规则写成数据，不要写成 if-else</h3>
+<p>为什么规则要放进列表，而不是写一串 if-else？<strong>加一条规则 = 往列表加一个元组</strong>，逻辑代码一行不动。这次升级加了"道路结冰"、改了"冻雨"，都是只动 <code>_RULES</code> 表。写 if-else 的话，每加一条规则都要在打分、输出、统计三个地方各改一遍。</p>
+<p>这就是"数据驱动"的设计：逻辑不变，变的是数据。规则表、扣分表（<code>_PENALTY</code> 字典）全是数据，<code>build_advice()</code> 那几十行循环是逻辑，升级期间它几乎没动过。</p>
+
+<div class="practice"><h3>自己动手</h3>
+<ol>
+<li><strong>验证分数</strong>：<code>cd D:/crawler-course/topic1_weather &amp;&amp; ../.venv/Scripts/python.exe -c "import json,pathlib,sys; sys.stdout.reconfigure(encoding='utf-8'); d=json.loads(pathlib.Path('output/result.json').read_text(encoding='utf-8')); [print(a['date'], a['day_text'], a['tags'], a['score']) for a in d['advice']]"</code>——对照本篇开头的表。</li>
+<li><strong>跑规则测试</strong>：<code>cd D:/crawler-course/topic1_weather &amp;&amp; ../.venv/Scripts/python.exe tests/test_advice.py</code>——29 条断言全过说明规则行为与这篇讲的一致。</li>
+<li><strong>改坏再修好（理解 hit 的价值）</strong>：打开 <code>src/advice.py</code>，把降水规则的 <code>and not (hit &amp; {"冻雨", "雷阵雨"})</code> 删掉，跑 <code>tests/test_advice.py</code>——冻雨双算的断言会失败。改回来，测试恢复绿。<strong>亲眼看到 hit 缺失时会发生什么，比读十遍文档记得牢。</strong></li>
+<li><strong>调一次权重</strong>：把 <code>_PENALTY["低温"]</code> 从 5 改成 20，重跑 main.py，看七天评分是不是全被压扁了——体会"常见不该重罚"。</li>
+</ol></div>
+<p><strong>第 6 步结束。</strong></p>
+</div>
+
+<div class="tut"><h3 class="tut-title">实战教程（六）：第 7 步 定时调度（scheduler.py）</h3><p class="tut-desc">为什么天气数据适合定时采集、cron 触发器怎么配、misfire_grace_time 与 coalesce 各自解决什么问题。</p><h1>第 7 步：定时调度（scheduler.py）</h1>
+
+<p>我实际跑了一下调度器，它解析出的配置如下：</p>
+
+<pre><code> job id: weather_daily 
+ trigger: cron[hour='7,19', minute='0'] 
+ misfire: 600  coalesce: True </code></pre>
+
+<p>也就是说，<strong>每天 7:00 和 19:00 各跑一次，每次只跑一次</strong>。这一步要理解的是：为什么要定时、怎么定时、以及那些参数分别解决什么问题。</p>
+
+<hr>
+
+<h2>一、为什么需要定时</h2>
+
+<p>现在你是手动跑 <code>main.py</code>。但真实的采集程序不能靠人记得去点。</p>
+
+<p><strong>天气数据的特性决定了它的采集节奏</strong>：</p>
+
+<table><thead><tr><th>数据性质</th><th>变化频率</th><th>合理采集频率</th></tr></thead><tbody><tr><td>7 天预报</td><td>每天更新 2–4 次</td><td>早晚各一次</td></tr><tr><td>实时观测</td><td>每小时</td><td>每小时</td></tr><tr><td>历史数据</td><td>永不变</td><td>一次</td></tr></tbody></table>
+
+<p><strong>天气属于「低频变化 + 数据源有 WAF + 冷却 3 秒」的组合</strong>，所以不能高频轮询。写 3 秒一次的循环，十分钟后你的 IP 就会被封。</p>
+
+<p>项目选的是<strong>早晚两次</strong>（<code>config.py:44</code>）：</p>
+
+<pre><code> SCHEDULE_CRON_HOURS = (7, 19)       # 每天 07:00 与 19:00 </code></pre>
+
+<p>理由写在注释里：早上出门前查一次、傍晚看次日安排时查一次。<strong>这是「用户什么时候真的需要这个数据」，而不是「技术上能多快」。</strong></p>
+
+<hr>
+
+<h2>二、两种触发器：cron 与 interval</h2>
+
+<pre><code> if config.SCHEDULE_MODE == "cron": 
+     ... CronTrigger(hour=hours, minute=0) 
+ else: 
+     ... IntervalTrigger(hours=config.SCHEDULE_INTERVAL_HOURS) </code></pre>
+
+<table><thead><tr><th></th><th>cron</th><th>interval</th></tr></thead><tbody><tr><td>含义</td><td>「每天 7 点」</td><td>「每 3 小时」</td></tr><tr><td>触发时刻</td><td>固定钟点</td><td>从启动时刻起算</td></tr><tr><td>适合</td><td>人的作息（早/晚）</td><td>机器周期（监控、心跳）</td></tr></tbody></table>
+
+<p><strong>为什么默认用 cron</strong>：如果改成 interval 模式、每 3 小时跑一次，那 8:00 启动的话就是 11:00、14:00、17:00…… 永远不在你需要的时刻。<strong>采集时刻要和人的使用时刻对齐，所以选 cron。</strong></p>
+
+<hr>
+
+<h2>三、代码里四个参数的用意</h2>
+
+<pre><code> sched.add_job( 
+     _job, CronTrigger(hour=hours, minute=0), 
+     args=[station], id="weather_daily", replace_existing=True, 
+     misfire_grace_time=600, 
+     coalesce=True, 
+ ) </code></pre>
+
+<h3>① <code>hour=hours</code> —— 一个真实的坑</h3>
+
+<pre><code> # APScheduler 的 hour 参数只接受字符串或列表，不接受元组—— 
+ # 传元组会被 str() 成 "(7, 19)"，报 Unrecognized expression "(7"。 
+ hours = ",".join(str(h) for h in config.SCHEDULE_CRON_HOURS) </code></pre>
+
+<p>如果直接传 <code>hour=(7, 19)</code>，APScheduler 内部会把它字符串化成 <code>"(7, 19)"</code>，然后按 cron 表达式解析，结果在 <code>(7</code> 这个 token 上就报错了。</p>
+
+<p><strong>所以必须拼成字符串 <code>"7,19"</code>。</strong> 我实测过，解析结果是 <code>cron[hour='7,19', minute='0']</code> —— 正确。</p>
+
+<p>这个坑很隐蔽，因为报错信息是 <code>Unrecognized expression "(7"</code>，你看着配置里明明是 <code>(7, 19)</code>，会怀疑自己看错了。</p>
+
+<h3>② <code>misfire_grace_time=600</code> —— 错过还能补跑</h3>
+
+<p>场景：你设了 7:00 跑，但笔记本 7:00 时在睡眠，9:00 才唤醒。<strong>这次任务还跑不跑？</strong></p>
+
+<li>不设这个参数：默认 1 秒宽限，错过了就永久跳过</li>
+<li>设 600：<strong>10 分钟内</strong>补跑</li>
+
+<p><strong>为什么是 600 秒</strong>：够覆盖「睡眠几分钟后唤醒」的常见情况，又不会在关机一整晚后、第二天早上突然补跑一堆过时数据。</p>
+
+<h3>③ <code>coalesce=True</code> —— 错过多次只补一次</h3>
+
+<p>场景：关机 3 天，积压了 6 次任务（每天 2 次）。开机后：</p>
+
+<li><code>coalesce=False</code>：连跑 6 次，6 个 HTTP 请求瞬间打出去 → <strong>触发 WAF</strong></li>
+<li><code>coalesce=True</code>：只跑 1 次</li>
+
+<p><strong>这是防封 IP 的关键参数。</strong> 没有它，<code>misfire_grace_time</code> 反而会变成危险因素。</p>
+
+<h3>④ <code>id</code> + <code>replace_existing=True</code></h3>
+
+<p>给作业起个名字。<code>replace_existing=True</code> 表示：如果已经有同名作业，用新的替换，不报错。<strong>这保证代码改了调度时间后重启不会冲突。</strong></p>
+
+<hr>
+
+<h2>四、<code>_job()</code> 为什么必须自己吞异常</h2>
+
+<pre><code> def _job(station: str) -&gt; None: 
+     try: 
+         res = main_mod.run_once(station) 
+         ... 
+     except Exception as exc:                                   # noqa: BLE001 
+         # 采集失败不能让调度器退出：天气接口偶发 5xx，下一轮还要继续跑 
+         print(f"[{stamp}] [失败] {type(exc).__name__}: {exc}") </code></pre>
+
+<p><strong>如果异常不捕获，后果是</strong>：</p>
+
+<p>APScheduler 的默认行为是记录异常然后继续 —— 但那只是<strong>默认</strong>。如果你的 job 抛的是 <code>SystemExit</code> 或 <code>KeyboardInterrupt</code>，或者调度器配置了 <code>job_defaults={'max_instances': 1}</code> 加上某些边界情况，整个调度器可能就停了。</p>
+
+<p><strong>更重要的理由</strong>：<code>run_once</code> 里有网络请求，任何一次接口抖动都会抛异常。如果每次抖动都要人工重启，这个程序就没法常驻。</p>
+
+<p><strong>「定时任务必须自己吞异常」是常驻程序的第一条纪律。</strong> 捕获、打印、继续等下一轮。</p>
+
+<hr>
+
+<h2>五、两种调度器：Blocking 与 Background</h2>
+
+<pre><code> sched = BlockingScheduler() if blocking else BackgroundScheduler() </code></pre>
+
+<table><thead><tr><th></th><th>BlockingScheduler</th><th>BackgroundScheduler</th></tr></thead><tbody><tr><td><code>start()</code> 行为</td><td><strong>阻塞</strong>，主线程停在这里</td><td>立即返回，后台线程跑</td></tr><tr><td>适用</td><td>独立脚本常驻（<code>run_forever</code>）</td><td>嵌在 Web 服务里、或测试</td></tr></tbody></table>
+
+<p><strong>为什么项目两个都提供</strong>：</p>
+
+<li><code>run_forever()</code> 用 blocking —— 这是个独立的采集脚本，整个进程就干这一件事</li>
+<li>测试时用 <code>blocking=False</code> —— 我上面实测就是这么做的，能立即拿到 job 列表而不阻塞</li>
+
+<p><strong>这是「同一个组件，两种使用场景」的典型设计</strong>，不是冗余。</p>
+
+<hr>
+
+<h2>六、<code>next_run_time</code> 的坑</h2>
+
+<pre><code> def _print_jobs(sched) -&gt; None: 
+     """必须在 sched.start() 之后调用：APScheduler 3.11 的 Job.next_run_time 是 
+     延迟属性，调度器启动前访问会抛 AttributeError（用 hasattr 判断也会抛）。 
+     """ 
+     for j in sched.get_jobs(): 
+         try: 
+             nxt = j.next_run_time 
+         except AttributeError: 
+             nxt = None </code></pre>
+
+<p><strong>这个坑非常反直觉</strong>：<code>next_run_time</code> 是「延迟属性」（property），调度器没启动时它内部要算的东西还不存在，所以直接抛 <code>AttributeError</code>。</p>
+
+<p>更坑的是 <strong><code>hasattr()</code> 也会抛</strong> —— 因为 <code>hasattr</code> 内部就是 try/except AttributeError，但 APScheduler 抛的可能不是这个异常，或者 property 的 getter 本身崩了。</p>
+
+<p><strong>所以只能用 try/except 硬兜。</strong> 代码注释把这一点写出来了，说明作者踩过。</p>
+
+<hr>
+
+<h2>七、<code>--once</code> 参数：不用等到 7 点也能验证</h2>
+
+<pre><code> if "--once" in sys.argv: 
+     _job(config.STATION_ID) 
+ else: 
+     run_forever() </code></pre>
+
+<p><strong>为什么要这个</strong>：调度逻辑对不对，你不可能等到明天早上 7 点才知道。<code>--once</code> 让任务体立即执行一次，验证「定时器调用的这条链路」是通的。</p>
+
+<p><strong>注意它验证的是 <code>_job()</code> 而不是 <code>run_once()</code></strong> —— 区别在于 <code>_job</code> 有 try/except 和打印，和定时触发时走的路径完全一致。</p>
+
+<hr>
+
+<h2>八、自己验证（三步，五分钟）</h2>
+
+<p><strong>验证一：看调度器解析结果（不启动）</strong></p>
+
+<pre><code> cd D:/crawler-course/topic1_weather/src 
+ ../../.venv/Scripts/python.exe -c " 
+ import scheduler 
+ s = scheduler.build_scheduler(blocking=False) 
+ for j in s.get_jobs(): 
+     print(j.id, '|', j.trigger, '| misfire', j.misfire_grace_time, '| coalesce', j.coalesce) 
+ " </code></pre>
+
+<p>预期输出：</p>
+
+<pre><code> 调度器已配置：每日 (7, 19) 时的 00 分，站点 57083 
+ weather_daily | cron[hour='7,19', minute='0'] | misfire 600 | coalesce True </code></pre>
+
+<p><strong>验证二：立即跑一次任务体</strong></p>
+
+<pre><code> ../../.venv/Scripts/python.exe scheduler.py --once </code></pre>
+
+<p>会看到完整的 5 步日志，最后打印「最佳出行日 2026-12-16 评分 95」。<strong>这就是明早 7 点会发生的全部事情。</strong></p>
+
+<p><strong>验证三：改配置看触发时间变化</strong></p>
+
+<p>打开 <code>config.py</code>，把 <code>SCHEDULE_CRON_HOURS = (7, 19)</code> 改成 <code>(6, 12, 18)</code>，再跑验证一。触发器应该变成 <code>cron[hour='6,12,18', minute='0']</code>。</p>
+
+<p><strong>这一步验证的是「配置真的在生效」</strong> —— 改配置不改代码，是这类项目的核心设计。</p>
+
+<hr>
+
+<h2>九、真实常驻运行时会遇到的三个问题</h2>
+
+<table><thead><tr><th>问题</th><th>现象</th><th>解决</th></tr></thead><tbody><tr><td>关掉终端就停</td><td>任务不再触发</td><td>用 <code>nohup</code>、Windows 任务计划、或装成服务</td></tr><tr><td>电脑睡眠</td><td>错过触发点</td><td><code>misfire_grace_time</code> 会补，但睡眠太久就跳过了</td></tr><tr><td>日志看不到</td><td>出错了不知道</td><td>现在只 <code>print</code>，长期运行要写文件</td></tr></tbody></table>
+
+<p><strong>这个项目是课程作业，手动跑 <code>--once</code> 演示就够了。</strong> 但如果要真正常驻，上面三条必须解决 —— 尤其是第三条，<code>print</code> 到终端的内容，窗口一关就没了。</p>
+
+<hr>
+
+<h2>十、这一步的设计思想</h2>
+
+<p>看 <code>scheduler.py</code> 的文件头注释：</p>
+
+<pre><code> [POS]: topic1_weather 的调度层。与 main 单向依赖（main 不知道调度的存在）， 
+        保证 run_once 既能被定时器调，也能被 CLI 手工调一次 </code></pre>
+
+<p><strong><code>main.py</code> 完全不知道 <code>scheduler.py</code> 的存在。</strong> 这个方向很重要：</p>
+
+<pre><code> scheduler.py  →  main.py  →  fetcher / clean / db / advice / analyze 
+      ↑ 
+   依赖它，但它不知道你 </code></pre>
+
+<p>这叫<strong>依赖倒置的一种朴素形式</strong>：底层组件不知道谁在调用它。好处是：</p>
+
+<li>定时器可以调 <code>run_once</code></li>
+<li>命令行可以调 <code>run_once</code></li>
+<li>未来 Web API 也可以调 <code>run_once</code></li>
+
+<p><strong>加一个调用方，不需要改 <code>main.py</code> 一行代码。</strong></p>
+
+<hr>
+
+<p><strong>第 7 步结束。</strong> 最后一步是<strong>第 8 步：完整跑一遍</strong>，把所有环节串起来验证，并解释 <code>result.json</code> 里每个字段怎么来的、怎么把它变成报告和 PPT。要继续吗？ [assistant · done #124 · session claude:f02d59ee-8fa1-4bfe-84f0-75156d1a0147]</p>
+<div class="practice"><h3>自己动手</h3>
+<ol>
+<li><strong>看调度器解析出什么</strong>：<code>cd D:/crawler-course/topic1_weather/src &amp;&amp; ../../.venv/Scripts/python.exe -c "import sys; sys.path.insert(0,'.'); import scheduler; s=scheduler.build_scheduler(blocking=False); [print(j.id, j.trigger) for j in s.get_jobs()]"</code>——应输出 <code>weather_daily</code> 与 <code>cron[hour='7,19', minute='0']</code>。</li>
+<li><strong>立刻跑一次</strong>：<code>../../.venv/Scripts/python.exe scheduler.py --once</code>——不必等到 7 点或 19 点。</li>
+<li><strong>常驻试跑</strong>：<code>../../.venv/Scripts/python.exe scheduler.py</code>，看它打印下次触发时间，Ctrl-C 退出。<strong>确认它不会一启动就疯狂跑。</strong></li>
+<li><strong>读日志</strong>：看 <code>logs/weather.log</code>，定时任务的成败都记在里面。</li>
+</ol></div>
+</div>
+
+<div class="tut"><h3 class="tut-title">实战教程（七）：第 8 步 完整跑一遍，读懂 result.json</h3>
+<p class="tut-desc">原文没有讲到的一步（当时话题转向了项目升级）。这一篇按当前代码补全：六步流水线怎么串、result.json 每个字段怎么来的、怎么把它变成报告。</p>
+
+<h3>一、六步流水线：main.py 到底干了什么</h3>
+<p><code>main.py</code> 的 <code>run_once()</code> 按固定顺序做六件事，每一步只调下一层的函数，自己不写业务细节：</p>
+<pre><code>[1/6] 抓取   fetcher.fetch_forecast(station)     → 返回原始 JSON
+[2/6] 清洗   clean.clean_daily(raw, city)        → 返回 (规整表 df, 清洗报告)
+[3/6] 入库   db.upsert_forecast(rows)            → 快照表，覆盖写
+             db.insert_forecast_history(rows)    → 历史表，追加写
+             db.insert_observation(...)          → 实时观测，失败不阻断
+[4/6] 出图   analyze.render_temp_trend(df) 等    → 3 张 HTML
+[5/6] 建议   advice.build_advice(df)             → 逐日评分与文案
+[6/6] 漂移   drift.analyze(station)              → 第 4 张图（数据够时）</code></pre>
+<p>为什么分层：每一步的输入输出都是明确的（JSON 进、DataFrame 出；DataFrame 进、行列表出），任何一层都能单独测试、单独替换。<strong>main.py 里找不到一句 SQL、一个 URL、一条规则</strong>——它们分别住在 db.py、fetcher.py、advice.py 里。</p>
+
+<h3>二、result.json 每个字段怎么来的</h3>
+<p>跑完 <code>main.py</code>，<code>output/result.json</code> 是整个流程的最终产物。它的字段与来源一一对应：</p>
+<table><thead><tr><th>字段</th><th>来自哪一步</th><th>含义 / 怎么用</th></tr></thead><tbody>
+<tr><td><code>city</code> / <code>generated_at</code></td><td>采集</td><td>站点名与生成时间。陈旧判断靠它</td></tr>
+<tr><td><code>clean_report</code></td><td>清洗</td><td>原始 7 条 → 有效几条、补插几个温度、剔除几条越界。<strong>报告里"数据质量"一节直接引用它</strong></td></tr>
+<tr><td><code>offline_ready</code> / <code>offline</code></td><td>出图后检查</td><td>图表能否在无网机器打开。false = 会白屏，先修再交付</td></tr>
+<tr><td><code>stale</code> / <code>stale_info</code></td><td>写结果前检查</td><td>距上次生成是否超 12 小时。true = 调度可能停了</td></tr>
+<tr><td><code>advice</code></td><td>建议层</td><td>逐日数组：date / day_text / tags / advice / score。<strong>PPT 的核心表格就从这取</strong></td></tr>
+<tr><td><code>summary</code></td><td>建议层</td><td>best_day / worst_day / rain_days / 平均温。报告结论段直接念它</td></tr>
+<tr><td><code>drift</code></td><td>漂移层</td><td>ready=false 时看 reason（采集日不足）；ready=true 时看 summary.headline 与改口明细</td></tr>
+<tr><td><code>charts</code></td><td>各图路径</td><td>缺项 = 该图数据不足被跳过（漂移图要第二个采集日才有）</td></tr>
+</tbody></table>
+
+<h3>三、怎么验证一次完整运行是好的</h3>
+<p>跑完看三样东西，缺一不可：</p>
+<pre><code># 1) 控制台：六步是否都过、有无 [警告]
+cd D:/crawler-course/topic1_weather/src
+../../.venv/Scripts/python.exe main.py
+
+# 2) result.json：offline_ready 必须是 true
+../../.venv/Scripts/python.exe -c "import json,pathlib; d=json.loads(pathlib.Path('../output/result.json').read_text(encoding='utf-8')); print('offline_ready=', d['offline_ready'], ' stale=', d['stale'])"
+
+# 3) output/ 目录：3 张 HTML + assets/echarts.min.js 是否都在
+dir ..\output
+dir ..\output\assets</code></pre>
+<p>生成的几张图双击打开，能渲染、无空白，才算通过。<strong>断网状态下再开一遍</strong>——那是汇报现场的真实条件。</p>
+
+<h3>四、从 result.json 到报告：一条命令的思路</h3>
+<p>报告需要的所有数字都在 result.json 里，不需要再读数据库：</p>
+<ul>
+<li>摘要段：city、generated_at、summary.headline（"最佳出行日 X 评分 Y"）</li>
+<li>数据质量段：clean_report 的四个计数</li>
+<li>建议表格：advice 数组直接转表格（date / day_text / tags / score / advice 五列）</li>
+<li>配图：output/ 下 4 张 HTML 截图或直接嵌入</li>
+</ul>
+<p>项目 <code>_deliver/</code> 目录里的 gen_report.py / gen_ppt.py 就是这么干的：读 result.json → 填模板 → 出 docx / pptx。<strong>采集、分析、汇报三层各自独立，靠 result.json 这个文件交接。</strong></p>
+
+<h3>五、常见失败与排查顺序</h3>
+<table><thead><tr><th>现象</th><th>先查什么</th></tr></thead><tbody>
+<tr><td>第 1 步就报错</td><td>网络/接口：curl 一下 API_FORECAST，看是不是 WAF 或断网</td></tr>
+<tr><td>图表打开白屏</td><td>result.json 的 offline_ready；assets/echarts.min.js 在不在</td></tr>
+<tr><td>drift.ready=false</td><td>正常，看 reason。第二天再跑就有了</td></tr>
+<tr><td>stale=true</td><td>scheduler 没在跑；手动跑一次 main.py 恢复新鲜</td></tr>
+<tr><td>评分全是同一个数</td><td>是否把 _PENALTY 改过；advice.py 的 tags 是否全为 ['适宜']</td></tr>
+</tbody></table>
+
+<div class="practice"><h3>自己动手</h3>
+<ol>
+<li><strong>完整跑一遍</strong>：上面第三节的命令按顺序执行，确认 offline_ready=true。</li>
+<li><strong>断网测试</strong>：拔网/关 Wi-Fi，双击 output/temp_trend.html——能正常渲染说明离线化真的成功。</li>
+<li><strong>找字段练习</strong>：打开 result.json，回答三个问题——12-19 的评分为什么是 87？clean_report 里 filled_missing_temp 是几？drift.reason 现在写了什么？答得出来说明这篇读懂了。</li>
+<li><strong>制造一次失败</strong>：把 config.py 里 STATION_ID 改成 "99999"，跑 main.py 看第 1 步怎么报错（接口返回异常），再改回来。<strong>知道失败长什么样，排查时才不慌。</strong></li>
+</ol></div>
+<p><strong>第 8 步结束。至此课题一的 0-8 步全部讲完。</strong></p>
+</div>
+
+<div class="footer">
+<p>项目路径：D:\crawler-course\topic1_weather　|　Python 3.12.12　|　52 条测试全过（advice 29 + drift 23）<br>
+文档约定：GEB 分形文档（L1 CLAUDE.md → L2 topic CLAUDE.md → L3 文件头注释），每次改动同步更新。</p>
+</div>
+
+</body>
+</html>

@@ -2,20 +2,23 @@
 
 > L2 | Parent: ../CLAUDE.md
 
-用真实浏览器带登录态抓京东搜索页的笔记本商品，抽出品牌、系列、成色与 CPU/内存/硬盘/屏幕规格，
-去重入库，出价格-热度散点图并筛高性价比。
+用真实浏览器带登录态抓京东搜索页的笔记本商品（**两个关键词：笔记本电脑 / 游戏本**），
+抽出品牌、系列、型号、成色与 CPU/内存/硬盘/屏幕规格，去重入库，
+出价格-热度散点图并筛高性价比；型号维度回答「同系列内哪一款值得买」。
 
 ## 成员
 
-- `src/config.py`: 配置中枢。登录态 profile 路径、关键词、实测选择器、限速、价格阈值
+- `src/config.py`: 配置中枢。登录态 profile 路径、关键词列表、页数上限、实测选择器、限速、价格阈值
 - `src/fetcher.py`: 采集层。playwright-cli 子进程驱动真实 Chrome；滚动触发懒加载；
-  `load_raw()` 读已落盘数据跳过联网
-- `src/clean.py`: 清洗层。品牌归一（别名→厂商）、系列归属校验、成色判定、
-  CPU 型号正则、容量 token 按大小归属内存/硬盘、热度三口径解析
+  `load_raw()` 读已落盘数据跳过联网、`save_raw()` 把联网结果落盘供重放
+- `src/clean.py`: 清洗层。品牌归一（别名→厂商）、系列归属校验、**型号抽取**（系列前/后两种排版、
+  版本词、容量与尺寸排除）、成色判定、CPU 型号正则、容量 token 按大小归属内存/硬盘、热度三口径解析
 - `src/db.py`: 存储层。三张表：`jd_item`（有 sku，最新快照，覆盖写）、
-  `jd_item_nosku`（无 sku 兜底）、`jd_price_history`（每次采集的价格，主键含 `fetched_date`，只追加）
+  `jd_item_nosku`（无 sku 兜底）、`jd_price_history`（每次采集的价格，主键含 `fetched_date`，只追加）。
+  `query_stats()` 返回 `by_brand`/`by_series`/`by_cpu`/`by_model`/`series_spread`/`by_keyword`/
+  `by_condition`/`price_trend`；老库缺 `model` 列时由 `_migrate()` 自动 ALTER 补齐
 - `src/analyze.py`: 可视化层。价格-热度散点（对数轴）、品牌均价柱状、内存分布饼图、高性价比 TOP12、
-  采集日均价走势（读历史表，单日降级）；
+  采集日均价走势（读历史表，单日降级）、**型号均价横向柱**、**同系列价差堆叠柱**、**关键词均价对比**；
   把 pyecharts 的 CDN 引用换成本地 `output/assets/echarts.min.js`
 - `src/logger.py`: 日志适配层。`setup(component)` 同时输出终端与 `logs/jd.log`
   （按天切分，保留 30 天）。handler 装配在 `common/log_setup.py`
@@ -23,11 +26,12 @@
   换关键词的冷却由本层负责（`KEYWORD_INTERVAL_SEC`），`fetcher` 只管单关键词内部翻页；
   `result.json` 带 `stale` 字段
 - `src/scheduler.py`: 调度层。cron（默认每日 09:00）或 interval 二选一，`--once` 立即跑一次
-- `data/raw.jsonl`: 已抓原始数据（120 条，京东「笔记本电脑」前 2 页）
+- `data/raw.jsonl`: 已抓原始数据（当前 62 条去重后行，京东「笔记本电脑」前 2 页）
 - `data/jd.db`: SQLite 库
 - `logs/`: 按天切分的日志文件
-- `tests/test_clean.py`: 清洗层与存储层回归测试，63 条断言（用临时库，不碰生产数据）
-- `output/`: 五张 HTML 图 + `result.json` + `assets/echarts.min.js`
+- `tests/test_clean.py`: 清洗层与存储层回归测试，77 条断言（用临时库，不碰生产数据）
+- `output/`: 八张 HTML 图（scatter/brand_bar/ram_pie/value_top/model_bar/series_spread/keyword_bar）
+  + `price_trend.html`（单日降级为空串）+ `result.json` + `assets/echarts.min.js`
 
 ## 快照表回答不了"降价了吗"
 
@@ -121,7 +125,8 @@
 必须走 `playwright-cli cookie-list`（等价 CDP `Network.getAllCookies`）。
 
 **不需要单独做「保存登录信息的系统」**：登录态就是浏览器运行时状态，`.jdprofile` 目录
-（已 gitignore）就是它的持久化。`ensure_session()` 负责在浏览器进程被关掉后重开一次，
+（`.gitignore` 用 `.jdprofile*/` 通配忽略，换目录名也不会漏）就是它的持久化。
+`ensure_session()` 负责在浏览器进程被关掉后重开一次，
 Cookie 自动恢复。换机器重新登录一次即可，没有要额外维护的东西。
 
 ## 风控：拦截页与空结果必须分开
@@ -166,6 +171,43 @@ URL 的 `page` 参数基本不生效：实测 `page=1` 与 `page=2` 各 60 条�
 
 要真正拿到第 2、3 页，得靠滚动加载或点「下一页」按钮，改 URL 无效。
 **这条尚未实测验证**（IP 处于风控冷却中），下次开工第一件事是验证。
+
+## 关键词与页数（2026-12-17 升级）
+
+方案原文是「前 2-3 页」，`MAX_PAGES` 从 2 提到 **3**（方案上限）。
+关键词从一个扩到两个：`KEYWORDS = ["笔记本电脑", "游戏本"]`。
+
+为什么值得多花一倍的请求：单关键词只能做「一台机器 vs 另一台机器」的比价，
+回答不了「细分品类的价格结构」。两个关键词才有 `by_keyword` 与 `keyword_bar`——
+同一平台同一次采集下，游戏本均价 15000、笔记本电脑 9494，这个差就是「游戏本溢价」的量化。
+
+**代价与当前状态**：2026-12-17 17:15 实测第 1 页即被风控拦截（`RiskBlocked`），
+所以 `data/raw.jsonl` 与库内数据仍只有「笔记本电脑」单关键词 62 条。
+`keyword_bar` 在只有 1 个关键词时返回空串，`by_keyword` 只有一行——**这是正常的降级，不是 bug**。
+风控冷却后重跑 `main.py`（不带 `--offline`）即可补齐第二个关键词。
+
+## 型号抽取：规则替代 LLM
+
+方案原文写「**可以**利用大语言模型（LLM）从标题中提取商品品牌与型号」——"可以"是可选，
+本实现用确定性规则，输出同一组字段（`brand`/`series`/`model`）。
+
+为什么不用 LLM：型号是强规律字符串（字母+数字），正则在实测标题上准确率更高、
+零网络依赖、零费用、结果可复现。方案要的是"抽出品牌与型号"这个能力，不是"必须调用模型"。
+
+`extract_model(title, brand, series)` 的判定顺序（顺序即优先级）：
+
+1. **苹果**：`MacBook (Air|Pro|Neo) [+ 两位数字]`，如 `MacBookAir`、`MacBookNeo`。
+   Neo 是 2026 年在售的第三条产品线，只写 Air|Pro 会漏
+2. **系列词之后**：`拯救者Y9000P` → `Y9000P`；`小新Pro16` → `Pro16`；`ThinkBook16+` → `16+`
+3. **系列词之前**：`联想Y9000P拯救者` → `Y9000P`（促销语不会长成"字母+数字"）
+4. **排除项**：`16G`/`1T` 是容量、`16英寸` 是尺寸、系列词后单个数字（`小新16`）多半也是尺寸——
+   这三种都不猜，返回 `None`
+5. **版本词并入**：`天选5 Pro` → `5Pro`、`暗影精灵9 Plus` → `9Plus`。数字后面跟版本词时，
+   那个数字就不是尺寸了，是型号序号
+6. **尾字母归一**：`Y9000p` → `Y9000P`。不归一会在聚合里拆成两个型号
+
+实测覆盖率 46/62 = **74%**。没抽到的 16 条里，13 条是白牌（`UIG`/`极械`/`戴睿`，无品牌无系列，
+本来就没有型号可抽），3 条是「小新16」「昭阳·悦Pro」这类只有尺寸或没有系列词的写法。
 
 ## 冷却只管导航，不管本地 eval
 

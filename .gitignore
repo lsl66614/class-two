@@ -11,7 +11,9 @@ __pycache__/
 .pytest_cache/
 
 # ---- 浏览器与探测残留 ----
-.jdprofile/
+# 浏览器 profile 目录含登录 Cookie，换一次目录名就多一份。
+# 用通配而不是逐个列举：.jdprofile 被打标记后新建的 .jdprofile2、.jdprofile3 都要一起忽略。
+.jdprofile*/
 .playwright-cli/
 .probe/
 
@@ -23,8 +25,14 @@ __pycache__/
 *.sqlite3
 
 # 原始抓取结果（含平台实时价格，体积大且易变）
-topic3_jd/data/raw.jsonl
+# 按扩展名通配，覆盖 raw.jsonl 与 raw.backup-<时间戳>.jsonl 这类备份；
+# 只写 raw.jsonl 时备份文件会漏进来（实测漏过 raw.backup-20261217-171511.jsonl）。
+topic3_jd/data/*.jsonl
 topic2_market/data/*.jsonl
+
+# 数据库与原始数据的带时间戳备份
+*.backup-*.jsonl
+*.backup-*.db
 
 # ---- 日志 ----
 logs/

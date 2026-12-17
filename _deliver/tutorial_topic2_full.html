@@ -1,0 +1,619 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>爬虫课程设计项目升级总结</title>
+<style>
+@page { size: A4; margin: 2cm 2.2cm; }
+body { font-family: "Microsoft YaHei", "PingFang SC", sans-serif; font-size: 14px; line-height: 1.75; color: #1f2329; }
+h1 { font-size: 24px; border-bottom: 3px solid #2b6cb0; padding-bottom: 8px; margin-top: 32px; color: #1a365d; }
+h2 { font-size: 18px; color: #2b6cb0; margin-top: 28px; border-left: 4px solid #2b6cb0; padding-left: 10px; }
+h3 { font-size: 15px; color: #2c5282; margin-top: 20px; }
+p { margin: 6px 0; }
+code { background: #f1f5f9; padding: 1px 5px; border-radius: 3px; font-family: "Cascadia Code", Consolas, monospace; font-size: 13px; }
+pre { background: #1a202c; color: #e2e8f0; padding: 12px 16px; border-radius: 6px; white-space: pre-wrap; overflow-wrap: break-word; font-size: 12.5px; line-height: 1.5; }
+pre code { background: none; color: inherit; padding: 0; }
+table { border-collapse: collapse; width: 100%; margin: 10px 0; font-size: 13px; }
+th, td { border: 1px solid #cbd5e0; padding: 6px 10px; text-align: left; vertical-align: top; }
+th { background: #ebf4ff; font-weight: 600; }
+.note { background: #fefcbf; border-left: 4px solid #d69e2e; padding: 8px 12px; margin: 10px 0; border-radius: 0 4px 4px 0; }
+.warn { background: #fed7d7; border-left: 4px solid #c53030; padding: 8px 12px; margin: 10px 0; border-radius: 0 4px 4px 0; }
+.ok { background: #c6f6d5; border-left: 4px solid #276749; padding: 8px 12px; margin: 10px 0; border-radius: 0 4px 4px 0; }
+.tag { display: inline-block; padding: 2px 8px; border-radius: 3px; font-size: 12px; font-weight: 600; }
+.p0 { background: #c6f6d5; color: #22543d; }
+.p1 { background: #bee3f8; color: #2a4365; }
+.p2 { background: #e9d8fd; color: #44337a; }
+ul, ol { margin: 4px 0 4px 20px; }
+li { margin: 3px 0; }
+.step { page-break-inside: avoid; }
+.tut { page-break-inside: auto; margin-bottom: 18px; }
+.tut-title { font-size: 17px; color: #2a4365; background: #f7fafc; border: 1px solid #e2e8f0; border-left: 5px solid #4299e1; padding: 9px 14px; margin-top: 22px; border-radius: 0 4px 4px 0; }
+.tut-desc { font-size: 13px; color: #4a5568; background: #f7fafc; border: 1px solid #e2e8f0; border-top: none; padding: 0 14px 8px; margin-top: -6px; }
+.tut h3 { margin-top: 18px; }
+.tut li { margin: 4px 0; }
+.tut table { font-size: 12.5px; }
+.tut pre { font-size: 12px; }
+blockquote { background: #f7fafc; border-left: 4px solid #a0aec0; padding: 8px 14px; margin: 10px 0; color: #4a5568; }
+hr { border: none; border-top: 1px solid #cbd5e0; margin: 16px 0; }
+.practice { background: #f0fdf4; border: 1px solid #9ae6b4; border-left: 5px solid #22c55e; border-radius: 0 5px 5px 0; padding: 12px 18px; margin: 18px 0; page-break-inside: avoid; }
+.practice h3 { color: #166534; margin-top: 2px; font-size: 14px; }
+.practice ol { margin: 6px 0 0 20px; }
+.practice li { margin: 6px 0; }
+.footer { margin-top: 40px; padding-top: 12px; border-top: 1px solid #cbd5e0; font-size: 12px; color: #718096; }
+</style>
+</head>
+<body>
+<h1>实战教程：从零手写课题二（独立完整版）</h1>
+<p style="color:#4a5568;">项目：D:\crawler-course\topic2_market —— 惠农网多品类行情采集课题（苹果 + 土豆）<br>
+本文件把课题二的完整教程独立成册，覆盖第 0 步到第 8 步：组合展开、预算分轮、断点续抓、清洗、入库、出图、调度、完整跑通。<strong>每节都有「自己动手」验证，读完不练等于没读。</strong></p>
+
+<div class="tut"><h3 class="tut-title">实战教程（二）：从零手写课题二 —— 组合展开、预算分轮与断点续抓</h3><p class="tut-desc">课题二抓惠农网行情：HTML 列表页、登录墙、503 滑动配额、自由筛选组合。<strong>2026-12-17 升级为多品类（苹果 + 土豆）</strong>，方案原文举的例子正是「苹果、土豆」。分层与课题一完全同构（抓→洗→存→画→说），差异全部在采集层：把「翻更多页」换成「换筛选组合」，并把 503 变成可控的预算分轮。</p>
+<p>下面按「你自己能动手」的顺序写完整流程。整个项目只做五件事：<strong>抓 → 洗 → 存 → 画 → 说</strong>。每做完一件立刻验证，不必等全部写完再运行；初学者最常见的失败就是一口气写完七个文件，然后不知道报错出在哪一步。</p>
+
+<h3>先看环境（和课题一一样，直接复用）</h3>
+<p>环境已就绪：<code>D:\crawler-course\.venv</code> 里包都装好了，直接复用，不用再装。</p>
+
+<pre><code> cd D:/crawler-course
+ .venv/Scripts/python.exe -c "import requests, pandas, pyecharts, sqlalchemy; print('ok')" </code></pre>
+
+<p>出 <code>ok</code> 说明环境能用。课题二额外依赖 <code>beautifulsoup4</code> 与 <code>lxml</code>（HTML 解析），它们已在 requirements.txt 里，跑之前确认 <code>import bs4, lxml</code> 也能通过。</p>
+
+<hr>
+
+<h1>第 0 步：先手动确认能拿到行情数据（最重要，别跳过）</h1>
+
+<p><strong>为什么</strong>：课题二抓的是惠农网的 HTML 行情页，页面结构不固定、配额很敏感。不先试两下就直接写解析，很可能对着一个 503 或空列表写半天。</p>
+
+<p><strong>怎么试</strong>：新建一个目录练手，别动现成项目。先用 <code>curl</code> 试<strong>页面</strong>（这个会成功，是正常的）：</p>
+
+<pre><code> mkdir -p D:/learn-crawler &amp;&amp; cd D:/learn-crawler
+curl -s -o page.html -w "%{http_code} %{size_download}\n" \
+  -H "User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 \
+     (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" \
+  -H "Referer: https://www.cnhnb.com/hangqing/" \
+  "https://www.cnhnb.com/hangqing/cdlist-2001636-1035-0-0-0-1/"</code></pre>
+
+<p>你会看到返回 200 和一个几百 KB 的 HTML。<strong>重点看页面里的筛选控件结构</strong>：行情列表的筛选区有 <code>.spec-breed-area</code>（品种筛选行）与 <code>li.market-list-item</code>（报价列表项）。后面写组合展开和清洗都依赖这两个结构。</p>
+
+<p>再试<strong>组合 URL</strong>（验证 ID 顺序）。这是最容易搞错的一处，2026-12-17 实测对照了两组：</p>
+
+<pre><code># 完整结构是 6 段：cdlist-<品类ID>-<品种ID>-<省ID>-0-0-<页>/
+curl -s -o page2.html -w "%{http_code}\n" \
+  -H "User-Agent: Mozilla/5.0" \
+  "https://www.cnhnb.com/hangqing/cdlist-2001636-1035-15-0-0-1/"
+# 预期：200，列表项全部是「山东」开头 —— 第 3 段 15 是省ID
+
+curl -s -o page3.html -w "%{http_code}\n" \
+  -H "User-Agent: Mozilla/5.0" \
+  "https://www.cnhnb.com/hangqing/cdlist-2001636-1035-0-15-0-1/"
+# 预期：200，但列表项是「河北」等全国随机省份 —— 第 4 段 15 不是省ID
+# 也就是说：把省ID 写错位置页面照样 200、照样有 23 条，只是筛选没生效。
+# 只看到「200 + 有数据」就以为对了，是最常见的坑。</code></pre>
+
+<p><strong>判定方法</strong>：不看状态码，看 <code>span.place</code> 的省份前缀是否全是你要的那个省。上面两组都返回 200、都有 23 条列表项，只有对照产地字段才分得出对错。</p>
+
+<p>如果返回 200 但列表项是 0 条、弹窗文案是「继续浏览，请登录」，<strong>这正是登录墙</strong>（见第 6 步）。先记下这个现象——它决定了课题二扩大样本的正确路径是<strong>组合展开</strong>，不是翻页。</p>
+
+<p><strong>这一步的结论</strong>：页面能拿到、组合 URL 结构能确认。后面全程按这个结构抓，不碰登录墙。</p>
+
+<blockquote>怎么定位筛选控件结构的：curl 拿 HTML → 浏览器 F12 → Network 找这条抓取请求 → 切到 Elements → 定位 <code>li.market-list-item</code> 与筛选行的 <code>href</code>，就能抄出真实 ID 顺序。</blockquote>
+
+<hr>
+
+<h1>第 1 步：抓到数据并打印出来（最小可运行）</h1>
+
+<p><strong>目标</strong>：只做一件事——抓苹果/红富士/山东第 1 页，把四个字段打印到屏幕上。不解析、不存库、不画图。</p>
+
+<p>新建 <code>step1.py</code>：</p>
+
+<pre><code> import requests
+ import bs4
+
+ BASE = "https://www.cnhnb.com/hangqing/cdlist-{}"
+HEADERS = {
+    "User-Agent": ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                   "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"),
+    "Referer": "https://www.cnhnb.com/hangqing/",
+}
+
+url = BASE.format("2001636-1035-0-0-0-1")   # 苹果 / 红富士 / 全国 / 第 1 页
+r = requests.get(url, headers=HEADERS, timeout=20)
+print("HTTP 状态:", r.status_code, "大小:", len(r.text))
+r.encoding = "utf-8"
+
+soup = bs4.BeautifulSoup(r.text, "lxml")
+items = soup.select("li.market-list-item")
+print("列表项数量:", len(items))
+for li in items[:3]:     # 只看前 3 条，先看结构对不对
+    spans = {}
+    for cls in ("time", "product", "place", "price"):
+        node = li.select_one(f"span.{cls}")
+        spans[cls] = node.get_text(strip=True) if node else None
+    print(spans)
+</code></pre>
+
+<p>跑：</p>
+
+<pre><code> .venv/Scripts/python.exe step1.py</code></pre>
+
+<p>预期输出（四字段各一行，格式是 <code>time=2026-12-16 product=红富士 place=山东 price=12.3元/斤</code>）：</p>
+
+<pre><code>HTTP 状态: 200 大小: 467328
+列表项数量: 15
+time=2026-12-16 product=红富士 place=河北石家庄市元氏县 price=2.13元/斤
+...</code></pre>
+
+<p><strong>逐行说明</strong>：</p>
+
+<ul>
+<li><code>Base = .../cdlist-{cat}-{breed}-{prov}-0-0-{page}/</code> —— URL 结构照 config.py 的模板写，ID 顺序以实测为准：<strong>第 1 段是品类 ID、第 2 段是品种 ID、第 3 段是省份 ID</strong>、第 4 段 0 是品类排序、第 5 段 0 是保留位、第 6 段是页码。</li>
+<li><code>BeautifulSoup(html, "lxml")</code> —— 必须显式指定解析器，缺了会报「解析器不存在」，不是数据问题。</li>
+<li><code>li.select_one(f"span.{cls}")</code> —— 四个字段是列表项里的同级 <code>span</code>，按类名取，不要写死 HTML 全结构。</li>
+<li><code>get_text(strip=True)</code> —— 把标签剥掉、去掉首尾空白。<code>price</code> 里带「元/斤」，原样留，后面清洗再归一。</li>
+<li><code>timeout=20</code> —— <strong>必须写</strong>。惠农网响应慢，不写会卡死，你都不知道卡在哪。</li>
+</ul>
+
+<p><strong>这一步最容易犯的错</strong>：直接 <code>soup.select("li.market-list-item")[0].find("price")</code> 一把梭，报错不知道是类名写错还是页面结构变了。先打印 <code>len(items)</code> 和前 3 条字段，结构对再往下写。</p>
+
+<hr>
+
+<h1>第 2 步：加上限速与预算（应对 503 与登录墙）</h1>
+
+<p><strong>为什么</strong>：惠农网的配额是<strong>滑动窗口内的请求计数</strong>——实测冷却 600 秒后，10 秒间隔连打 10 个全 200，第 11 个就 503；12 秒间隔会更快被封。503 不是瞬时速率限制，是窗口计数。所以不能只写 <code>requests.get</code>，必须自己数着打、主动冷却。</p>
+
+<p>把请求包成带预算与专用异常的函数。三个异常（fetcher.py 顶部）分别对应三种「停下来」：</p>
+
+<pre><code>class RateLimited(Exception):
+    """命中 503 配额封禁。整轮必须停下，不是单请求可重试的失败。"""
+
+class LoginWall(Exception):
+    """第 6 页起的登录墙。不是错误，是平台展示上限，调用方据此正常收尾。"""
+
+class BudgetExhausted(Exception):
+    """本轮请求预算用尽。主动停手比撞 503 好：撞上后要冷却 600s 才恢复。"""
+
+_budget = {"used": 0, "limit": config.REQUEST_BUDGET}   # REQUEST_BUDGET = 9，主动留 1 个余量
+
+def reset_budget(limit=None):   # 每轮冷却结束后由 main 调用
+    _budget["used"] = 0
+    if limit is not None:
+        _budget["limit"] = limit
+
+def budget_left():
+    return max(0, _budget["limit"] - _budget["used"])
+
+@retry(stop=stop_after_attempt(config.RETRY_TIMES),
+       wait=wait_exponential(multiplier=1, min=2, max=12),
+       # 三个异常都不重试：503 重试只会延长封禁，登录墙重试一万次还是墙，预算用尽再试必然再抛
+       retry=retry_if_not_exception_type((RateLimited, LoginWall, BudgetExhausted)),
+       reraise=True)
+def get_html(url):
+    if _budget["used"] >= _budget["limit"]:
+        raise BudgetExhausted(f"本轮预算 {_budget['limit']} 已用完")
+    _budget["used"] += 1
+    r = requests.get(url, headers=HEADERS, timeout=20)
+    if r.status_code == 503:
+        raise RateLimited(f"503 配额封禁：{url}")
+    r.raise_for_status()
+    r.encoding = "utf-8"
+    return r.text</code></pre>
+
+<p><strong>三件事各自的作用</strong>：</p>
+
+<table><thead><tr><th>代码</th><th>作用</th><th>不写会怎样</th></tr></thead><tbody>
+<tr><td><code>_budget</code> + <code>reset_budget</code></td><td>每轮清零计数，自己控制一个窗口内打几个请求</td><td>连打直到被 503 封，封禁 600 秒，调试全废</td></tr>
+<tr><td><code>REQUEST_BUDGET=9</code></td><td>主动留 1 个余量，撞墙前先停</td><td>多打一个就把自己送进 600 秒冷却，还费配额</td></tr>
+<tr><td>三个专用异常不重试</td><td>503 直接抛给上层，由上层整轮停下冷却</td><td>旧实现 503 后 <code>sleep(45)</code> 再 <code>raise_for_status</code>，tenacity 又试 3 次，每次都撞 503，把封禁拖得更长</td></tr>
+</tbody></table>
+
+<p><strong>登录墙的判定</strong>（第 1 步撞到墙时也能识别）：正常页也带同一个 <code>div.m-dialog</code> 节点，只是 <code>display:none</code> 藏着。必须三个条件同时成立才判墙：列表 0 条 + 弹窗可见（无 display:none）+ 弹窗文案是「继续浏览，请登录」。只查节点存在，会把每个正常页都误判成墙。</p>
+
+<hr>
+
+<h1>第 3 步：清洗（把脏数据变成规整的表）</h1>
+
+<p><strong>目标</strong>：把「元/斤」统一成「元/公斤」、把产地拆出省/市/县，剔除非报价行。不画图、不存库，先得到一张规整表。</p>
+
+<p>新建 <code>clean.py</code>，核心三个函数：</p>
+
+<pre><code> def parse_price(text):
+    """'1.02元/斤' → (1.02, '斤')；'5元/箱' → (5.0, '箱')；无结构 → (None, None)
+
+    # 单位不做白名单过滤：若只认斤/公斤/千克/kg/吨，
+    # '5元/箱' 会被算成「无价格」，报告里「单位未知」永远为 0——
+    # 「页面没写价」和「写了价但单位看不懂」两类原因被合并。
+    # 归一与剔除留给调用方。
+    m = re.search(r"([\d.]+)\s*元\s*/\s*([^\s\d，,。；;、()（）]+)", text)
+    if not m:
+        return None, None
+    try:
+        return float(m.group(1)), m.group(2)
+    except ValueError:
+        return None, None
+
+def to_kg(val, unit):
+    """元/公斤归一：斤 ×2，公斤/千克/kg ×1，吨 ÷1000。"""
+    if unit == "斤":
+        return val * config.JIN_TO_KG   # JIN_TO_KG = 2.0
+    if unit in ("公斤", "千克", "kg"):
+        return val
+    if unit == "吨":
+        return val / 1000.0
+    return None   # 单位未知 → 调用方剔除
+
+def split_place(place):
+    """把产地拆成 省/市/县。
+
+    不用正则猜省份：「云南昭通市」是省名+市名连写，贪婪正则会把整串当成省名。
+    改为拿已知省份表做前缀匹配，剥掉省名后再拆市/县。
+    """
+    prov = next((p for p in _PROV_NAMES if place.startswith(p)), None)   # 省名表按长度降序，保证「黑龙江」先于更短前缀
+    if prov is None:
+        return {"prov": None, "city": None, "county": None, "detail": place}
+    rest = place[len(prov):]
+    rest = _PROV_SUFFIX.sub("", rest)   # 剥掉「省/市/自治区」等后缀
+    city = county = None
+    m = _CITY_RE.match(rest)
+    if m:
+        city = m.group("city")
+        rest = rest[len(city):]
+        m2 = _COUNTY_RE.match(rest)
+        if m2:
+            county = m2.group("county")
+    return {"prov": prov, "city": city, "county": county, "detail": rest}
+
+def clean(rows):
+    """四步剔除：无价格 → 单位未知 → 越界 → 坏日期，每一步剔光都正常返回空表。"""
+    report = {"raw": len(rows), "drop_no_price": 0, "drop_unknown_unit": 0,
+              "drop_out_of_range": 0, "converted": 0, "clean": 0}
+    df = pd.DataFrame(rows)
+    if df.empty:
+        return df, report
+
+    # 1) 价格解析与剔除
+    parsed = df["price_raw"].map(parse_price)
+    df["price_val"] = [p[0] for p in parsed]
+    df = df[df["price_val"].notna()].copy()
+    report["drop_no_price"] = int((~df["price_val"].notna()).sum())
+
+    # 2) 单位归一与剔除
+    df["price_kg"] = df.apply(to_kg, axis=1)
+    bad = df["price_kg"].isna()
+    report["drop_unknown_unit"] = int(bad.sum())
+    df = df[~bad].copy()
+
+    # 3) 价格区间过滤（元/公斤口径）
+    mask = (df["price_kg"] < config.PRICE_MIN) | (df["price_kg"] > config.PRICE_MAX)
+    report["drop_out_of_range"] = int(mask.sum())
+    df = df[~mask].copy()
+
+    # 4) 日期与产地拆分
+    df["trade_date"] = pd.to_datetime(df["trade_date"], errors="coerce")
+    bad_date = df["trade_date"].isna()
+    report["drop_bad_date"] = int(bad_date.sum())
+    df = df[~bad_date].copy()
+
+    if df.empty:
+        report["clean"] = 0
+        return pd.DataFrame(columns=keep_columns()), report
+
+    places = df["place"].map(split_place)
+    df["prov"] = [p["prov"] for p in places]
+    df["city"] = [p["city"] for p in places]
+    df["county"] = [p["county"] for p in places]
+    df["price_kg"] = df["price_kg"].round(2)
+    report["clean"] = len(df)
+    return df[keep_columns()].reset_index(drop=True), report
+</code></pre>
+
+<p>三处细节：</p>
+
+<ul>
+<li><strong>单位不归一就比不了价</strong>。斤 ×2、公斤 ×1、吨 ÷1000，其余（箱子、袋等）剔除并计数。这样「页面没写价」和「写了价但单位看不懂」被分开统计，报告能看出剔除原因。</li>
+<li><strong>产地不用正则猜</strong>。省名表按长度降序（先「黑龙江」再更短的），前缀匹配能避免贪婪正则把「云南昭通市」整串当成省名；拆不出的产地不影响价格分析，但走势图会排除它。</li>
+<li><strong>每一步剔光都要正常返回空表</strong>。空表继续走会在 <code>.str</code> 访问器上报「Can only use .str accessor」，那不是业务错误，是「这份数据一条都用不上」——必须照常返回空表，让上层出报告。</li>
+</ul>
+
+<p><strong>验证清洗</strong>：抓 10 条假数据（含「12元/斤」「8元/箱」「云南昭通市 9元/斤」），跑一遍 <code>clean()</code>，看 <code>report</code> 的四个剔除计数对不对。</p>
+
+<hr>
+
+<h1>第 4 步：存进数据库（SQLite 双表与幂等写入）</h1>
+
+<p><strong>目标</strong>：把清洗后的表写入数据库。用<strong>两张表、两种写入策略</strong>：当前值用快照表（幂等覆盖），每次采集的报价用历史表（只追加），这样「这周苹果涨了吗」查得出。</p>
+
+<p>新建 <code>db.py</code>。两张表的核心区别只有主键：</p>
+
+<pre><code>CREATE TABLE IF NOT EXISTS market_quote (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    category TEXT NOT NULL, trade_date TEXT NOT NULL, product TEXT NOT NULL,
+    place TEXT NOT NULL, prov_short TEXT, city TEXT, county TEXT,
+    price_kg REAL, price_raw TEXT, price_unit TEXT, page INTEGER,
+    breed_filter TEXT, province_filter TEXT, fetched_at TEXT NOT NULL,
+    UNIQUE(category, trade_date, product, place)
+)
+
+-- 历史表：主键多了 fetched_date，只追加不覆盖。
+-- 旧实现只存快照表，同一行情再次采集会覆盖旧报价，
+-- 于是「昨天报 5、今天报 6」在库里查不出来，价格走势无从下手。
+CREATE TABLE IF NOT EXISTS market_quote_history (
+    category TEXT NOT NULL, trade_date TEXT NOT NULL, product TEXT NOT NULL,
+    place TEXT NOT NULL, fetched_date TEXT NOT NULL,   -- 采集日，不是平台行情日
+    prov_short TEXT, breed_filter TEXT, price_kg REAL, price_raw TEXT, fetched_at TEXT NOT NULL,
+    PRIMARY KEY (category, trade_date, product, place, fetched_date)
+)
+</code></pre>
+
+<p><strong>两个写入函数的区别</strong>：</p>
+
+<pre><code>def upsert_quotes(df, fetched_at):
+    """写快照表：同一 (category, trade_date, product, place) 幂等覆盖。
+    ON CONFLICT(category, trade_date, product, place) DO UPDATE SET ...
+    重复跑同一轮不会产生重复行，也不会把新价覆盖成旧价之外的值。"""
+
+def insert_quote_history(df, fetched_at):
+    """写历史表：只追加。主键含 fetched_date，不同采集日各留一行。
+    同一采集日内的多次采集只保留最后一次（ON CONFLICT DO UPDATE），
+    日粒度走势不需要区分同一天内的抖动。"""
+</code></pre>
+
+<p><strong>为什么要 <code>fetched_at</code>（精确到秒）</strong>：它记录<strong>采集时间</strong>，和平台标的的 <code>trade_date</strong>（行情日期）是两个概念——周末平台不更新行情时两者不同。走势图按 <code>fetched_date</code> 分组才有意义，它回答的是「我们每天看到的价格怎么变」。</p>
+
+<p><strong>注意兼容迁移</strong>：老库的快照表没有 <code>breed_filter</code> 列（早期只有省份筛选）。用 <code>ALTER TABLE ADD COLUMN</code> 补列，不重建表——重建会丢全部历史，而且 <code>UNIQUE</code> 约束重建后就无法保证幂等。新库由 DDL 直接带这一列。</p>
+
+<p><strong>验证存储</strong>：抓 1 条数据，跑 <code>upsert_quotes</code> + <code>insert_quote_history</code>，再跑一次，查库：快照表仍是 1 行（幂等），历史表是 2 行（追加）。</p>
+
+<hr>
+
+<h1>第 5 步：画图（9 张图 + 离线化）</h1>
+
+<p><strong>目标</strong>：把聚合结果画成 9 张图。课题二的核心结论是「地域差异」（哪个省贵、什么品种贵、价格落在哪一档），所以图都要为「分组对比」服务，不是简单罗列数字。</p>
+
+<p><strong>先说多品类带来的一个陷阱</strong>（这是升级后最容易写错的地方）：库里同时有苹果（均价约 10 元/公斤）和土豆（均价约 1 元/公斤）之后，<strong>任何跨品类的直接聚合都会把品类差异误报成地域差异</strong>。实测踩过：<code>by_prov</code> 只按省份分组时给出「内蒙古 0.99 元/公斤最低」，而内蒙古库里只有土豆、根本没有苹果——那个 0.99 不是「内蒙古苹果便宜」，是土豆混进了苹果的省均值。</p>
+
+<p>正确的分工是两条线：</p>
+<ul>
+<li><strong>单品类图</strong>（省图、箱线图、品种图）只画<strong>样本最多的那个品类</strong>，由 <code>_dominant_category()</code> 自动挑，副标题写明是哪个品类。</li>
+<li><strong>跨品类对比</strong>交给专门的两张图：<code>category_bar</code>（品类均价）与 <code>cat_prov_bar</code>（品类 × 省份），这两张图里品类是显式的分组轴，不存在混算。</li>
+</ul>
+
+<p>新建 <code>analyze.py</code>，每个函数只读数据库聚合结果，不碰网络与数据库：</p>
+
+<pre><code>def _dominant_category(df):
+    """挑样本最多的品类。
+    # 聚合表（by_prov/by_product）带「条数」列 → groupby("品类")["条数"].sum()
+    # 明细表（all_prices）没有「条数」列 → groupby("品类").size()
+    # 两种输入都要吃得下，否则 render_price_box 传明细表时会 KeyError: 'Column not found: 条数'
+    """
+
+def render_prov_bar(by_prov):
+    """各省均价横向对比（只画主导品类）。地域差异是课题核心结论，单独一张。"""
+    # add_xaxis(省份) + add_yaxis(均价/最低价)，副标题带品类名
+
+def render_price_box(all_prices, min_n=5):
+    """各省价格箱线图（只画主导品类）。
+    # 横轴必须是省份而不是「全部报价」：单箱只能回答「整体什么价」，
+    # 回答不了「哪个省贵」。样本数少于 min_n 的省份不出箱——
+    # 一条报价也能画出「箱体」，那是假象。
+    def q(s, p):   # 线性分位，算四分位中位线
+        k = (len(s) - 1) * p
+        lo, hi = int(k), min(int(k) + 1, len(s) - 1)
+        return s[lo] + (s[hi] - s[lo]) * (k - lo)
+
+def render_city_top(by_city, top=15):
+    """均价最高的城市 TOP N，用于找「高价产地」。
+    # 标签是「省份+城市」，与省份图对着看
+
+def render_product_bar(by_product, min_n=5):
+    """各品种均价横向对比（只画主导品类）。
+    # 品种比省份碎得多，大量品种只有 1~2 条。
+    # 一条报价的「均价」就是那条报价本身，放进排名会霸榜（高价品种恰好只采到一条）。
+    # min_n 过滤：品种维度才有统计意义——单品种只有零星几条时，画出来是噪声。
+
+def price_bins(all_prices, category=None):
+    """按固定区间统计条数与占比。左闭右开，与分布表共用同一套分箱，保证数字可互相对照。
+    _PRICE_BINS = [0, 2, 4, 6, 8, 10, 15, 20, 30, 50, 500]
+
+def price_bins_by_category(all_prices):
+    """分品类切箱。苹果与土豆的价格区间几乎不重叠，
+    # 混在一起切箱会让「0-2 元档」全是土豆、「10-15 元档」全是苹果——
+    # 这不是价格分布，是两个品类各占一头。按品类分开才是真分布。
+
+def render_dist_table(price_bins):
+    """价格区间分布表（方案原文要求的是「表」，不是饼图）。
+    分品类分块：每块独立 h2 + 表格，占比分母是该品类总数。
+    用 HTML 表格而不是 pyecharts：表格要能被复制进报告、能直接读数字。"""
+
+def render_dist_pie(all_prices):
+    """多品类合并饼图：图例前缀品类名，label 关掉避免拥挤。"""
+</code></pre>
+
+<p><strong>关键设计点</strong>：</p>
+
+<ul>
+<li><strong>分组对比是主线</strong>。省图回答「哪里贵」，产品图回答「哪个品种贵」，城市图找「高价产地」，箱线图看价格分布。四张图合起来才回答「地域差异」这个核心问题；再加品类图与品类×省份图回答「不同品类的地域规律一样吗」。</li>
+<li><strong>品类必须贯穿聚合</strong>。<code>by_prov</code>、<code>by_product</code>、<code>all_prices</code> 全部带 <code>品类</code> 列，SQL 里 <code>GROUP BY category, prov_short</code>，不是只按省份分组。这是升级的核心修复。</li>
+<li><strong>分箱必须共用</strong>。分布表与分布饼图用同一套 <code>_PRICE_BINS</code>，否则表格和图上对不上号——方案原文要求的是表，所以分布表用 HTML 写，能直接读数字、复制进报告。</li>
+<li><strong>样本量过滤</strong>。省份至少 5 条才出箱与排名、品种至少 5 条、城市至少 2 条才进 TOP，避免单条数据霸榜，让图表有统计意义。</li>
+</ul>
+
+<p><strong>离线化（断网也能打开）</strong>：图表依赖本地 <code>assets/echarts.min.js</code>，不能走 CDN。<code>common/chart_export.py</code> 会把 CDN 的 echarts 重写到本地，跑完检查 <code>output/</code> 下是否有 <code>assets/echarts.min.js</code> 与各图 HTML。断网时双击图打开，能渲染才算成功——这是汇报现场的真实条件。</p>
+
+<hr>
+
+<h1>第 6 步：组合展开与分轮采集（课题二的核心）</h1>
+
+<p><strong>目标</strong>：把「翻页扩样本」换成「换筛选组合扩样本」，并控制 503 配额。这是课题二和课题一的本质区别——课题一抓一个站点，课题二要跨几十个筛选组合跑。</p>
+
+<p><strong>组合怎么展开</strong>：惠农网的列表 URL 是 <code>cdlist-<品类ID>-<品种ID>-<省ID>-0-0-<页>/</code>。关键事实是：<strong>每个筛选组合有自己独立的 5 页免费额度与独立的声明总数</strong>。苹果 31 个品种 + 土豆 48 个品种，省份可指定全国或某省，组合一换额度就刷新——这不是绕过限制，是把平台给的免费额度用满。</p>
+
+<div class="warn"><strong>品类 ID 必须实测，不能猜</strong>：早期版本把「砂糖橘」写成品类 <code>101034</code>，是错的——<code>101034</code> 实际是<strong>苹果的品种「秦脆」</strong>的 ID（见 <code>BREEDS["苹果"]["秦脆"]</code>）。拿它当品类 ID 请求 <code>/hangqing/cdlist-101034-...</code> 直接 302 跳到 <code>/404/</code>。砂糖橘的真实 slug <code>/hangqing/shatangju/</code> 已下线，同样 404。<br>
+因此品类定为<strong>苹果 + 土豆</strong>（方案原文举例正是这两个）：<code>2001636</code> 与 <code>2001521</code> 都是从对应品类页筛选控件的 <code>&lt;a href&gt;</code> 里逐条解析出来的实测值。<strong>换品类前先抓一次页面核对 href</strong>，别从别处抄 ID。</div>
+
+<p>组合展开在 <code>main.expand_combos()</code>（main.py:73）：品类清单 × 品种清单 × 省份清单做笛卡尔积。品类不传时取 <code>config.CATEGORIES</code> 的全部（苹果 + 土豆），省份数组用 <code>sorted(key=lambda p: (p != "全国", ...))</code> 把「全国」排最前——先拿全国口径打底，再抓分省数据，中途被配额打断时最重要的全国口径已经入库了。</p>
+
+<pre><code>def expand_combos(categories=None, provinces=None, breeds=None):
+    # categories 为空 → config.CATEGORIES 全部品类（苹果 + 土豆）
+    # provinces 为空取 DEFAULT_PROVINCES = ["全国", "山东", "陕西", "甘肃", "山西", "河南", "辽宁", "新疆"]
+    # 每个品类 × 每个品种 × 每个省份 → [{category, breed, breed_id, prov, prov_id}]
+    # 品类没有品种表（config.BREEDS 缺键）时打 warning 并跳过，不静默少抓
+    # 全国排最前：它覆盖所有产区、抓到的省份最多，是最有价值的一批数据
+</code></pre>
+
+<p>实测数字（<code>--dry-run</code> 打印）：<strong>(31 + 48) 个品种 × 8 个省份 = 632 个组合</strong>。每个组合最多 5 页，总请求数远超一个窗口的 10 个配额，所以必须分轮。按 632 组合 × 平均 2 页算约 1264 个请求，每窗口 9 个 + 冷却 600 秒，整轮要跑十几个小时——所以默认先只跑苹果，土豆用 <code>--categories 土豆</code> 单独补。</p>
+
+<pre><code># 分轮采集在 run_once()（main.py:105）里
+# 每轮打满预算 9 个请求 → 冷却 600 秒 → 开下一轮
+while i < len(combos):
+    if fetcher.budget_left() <= 0:      # 预算用尽：冷却、清零、轮号 +1
+        time.sleep(cooldown); fetcher.reset_budget(budget); round_no += 1
+        continue                        # 不开新组合，先把被打断的续完
+    res = fetcher.crawl(c["category"], ..., start_page=resume.get(i, 1))
+    if res["stop_reason"] in ("rate_limited", "network_error"):
+        resume[i] = max(1, res["pages"] + 1)   # 记断点：下一轮从这个页续
+        time.sleep(cooldown)                   # 不冷却就 continue 会立刻撞下一个 503
+        fetcher.reset_budget(budget)
+        continue
+    resume.pop(i, None); i += 1           # 这个组合完事了，才前进到下一个
+</code></pre>
+
+<p><strong>三处关键细节</strong>：</p>
+
+<ul>
+<li><code>continue</code> 不推进组合索引——被打断的组合下一轮<strong>先续完</strong>，才轮到新的组合，避免白花配额。</li>
+<li>续抓的产出<strong>并进同一条组合记录</strong>（<code>prev["got"] += len(res["rows"])</code>），报告里仍是一个组合，不是两条。</li>
+<li>网络抖动和 503 分开处理：网络错误冷却 <code>min(120, cooldown)</code> 短等即可，503 必须等满 600 秒。实测「不冷却就 continue」会连撞三次 503，每次都让封禁窗口重新计时，越重试越久。</li>
+</ul>
+
+<p>跑完后 <code>result.json</code> 的 <code>combo_summary</code> 是这轮的体检单：<code>total_combos</code>（总组合数）、<code>combos_with_data</code>（有数据的组合）、<code>combos_login_wall</code>（正常撞墙上限，说明额度用尽）、<code>combos_no_data</code>（该组合平台真的没挂报价）、<code>combos_rate_limited</code>（被配额截断，多半要再跑一轮补）、<code>rounds</code>（分了几轮）。<code>combos_rate_limited</code> 高说明配额吃紧，别硬跑。</p>
+
+<hr>
+
+<h1>第 7 步：定时调度（scheduler.py）</h1>
+
+<p><strong>目标</strong>：让课题二能定期自动采集，不用每次手动跑。为什么是「每天一次」：行情本身是日粒度（<code>trade_date</code> 只到天），抓得再勤也拿不到新行情，只会白耗配额、加速触发 503。</p>
+
+<p>新建 <code>scheduler.py</code>。调度器与 <code>main.py</code> 单向依赖（<code>main</code> 不关心调度存在），保证 <code>run_once()</code> 既能被定时器调、也能被 CLI 手动调一次。</p>
+
+<pre><code>from apscheduler.schedulers.background import BackgroundScheduler
+from apscheduler.schedulers.blocking import BlockingScheduler
+from apscheduler.triggers.cron import CronTrigger
+
+def build_scheduler(blocking=True):
+    sched = BlockingScheduler() if blocking else BackgroundScheduler()
+    if config.SCHEDULE_MODE == "cron":
+        # APScheduler 的 hour 参数只接受字符串或列表，不接受元组——
+        # 传元组会被 str() 成 "(10,)"，报 Unrecognized expression "(10"。
+        hours = ",".join(str(h) for h in config.SCHEDULE_CRON_HOURS)
+        sched.add_job(
+            run_once_job, CronTrigger(hour=hours, minute=config.SCHEDULE_CRON_MINUTE),
+            id="market_daily", replace_existing=True,
+            misfire_grace_time=600,   # 机器休眠错过触发点时，10 分钟内补跑
+            coalesce=True,            # 错过多次只补一次，不连发
+        )
+    else:   # SCHEDULE_MODE="interval" 时按小时间隔触发
+        sched.add_job(run_once_job, IntervalTrigger(hours=config.SCHEDULE_INTERVAL_HOURS), ...)
+
+def run_forever():
+    sched = build_scheduler(blocking=True)
+    sched.start()      # 阻塞在这里，直到 Ctrl-C
+    # Ctrl-C 优雅退出：sched.shutdown(wait=False)
+</code></pre>
+
+<p><strong>两个触发器的区别</strong>：<code>cron</code> 是固定时刻（默认每天 10 点），<code>interval</code> 是固定间隔小时数。<code>misfire_grace_time=600</code> 解决机器休眠错过触发点的补跑，<code>coalesce=True</code> 解决错过多次只补一次，避免连发把配额耗光。</p>
+
+<p><strong>验证调度</strong>：跑 <code>python scheduler.py --once</code>，不用等定时点，立即跑一轮完整流程，确认调度链路能跑通。</p>
+
+<hr>
+
+<h1>第 8 步：完整跑一遍，读懂 result.json</h1>
+
+<p><strong>目标</strong>：把六步串成完整流程，读懂结果文件——报告需要的数据全部在 <code>result.json</code> 里，不需要再读数据库。</p>
+
+<p><strong>完整命令（按顺序执行）</strong>：</p>
+
+<pre><code># 1) 跑完整流程（分轮采集，可能跨几分钟到几小时）
+cd D:/crawler-course/topic2_market/src
+../../.venv/Scripts/python.exe main.py                        # 默认全部品类（632 组合）
+../../.venv/Scripts/python.exe main.py --categories 苹果      # 只跑苹果（248 组合，先跑这个）
+../../.venv/Scripts/python.exe main.py --categories 土豆      # 单独补土豆（384 组合）
+../../.venv/Scripts/python.exe main.py --offline              # 不联网，从库里重出图
+
+# 2) 验证离线化成功：图表能断网打开
+.venv/Scripts/python.exe -c "import json,pathlib; d=json.loads(pathlib.Path('../output/result.json').read_text(encoding='utf-8')); print('offline_ready=', d['offline_ready'], ' stale=', d['stale'])"
+
+# 3) 验证图与库都在
+dir ..\output
+dir ..\data
+# output/ 应有 9 张图 HTML + assets/echarts.min.js
+# data/market.db 快照表 + market_quote_history 历史表</code></pre>
+
+<p><strong>result.json 每个字段怎么来的</strong>：</p>
+
+<table><thead><tr><th>字段</th><th>来自哪一步</th><th>含义 / 怎么用</th></tr></thead><tbody>
+<tr><td><code>generated_at</code></td><td>写结果前</td><td>生成时间。陈旧判断靠它：30 小时以上没出新结果就认为调度停了</td></tr>
+<tr><td><code>clean_report</code></td><td>清洗</td><td>原始多少条、剔除了无价格/单位未知/越界/坏日期各几条、斤→公斤换算几条。报告「数据质量」一节直接引用它</td></tr>
+<tr><td><code>combo_summary</code></td><td>采集</td><td>组合体检单：总组合、有数据、撞墙、无数据、被配额截断、分几轮</td></tr>
+<tr><td><code>db_total_rows</code></td><td>存储</td><td>库里累计报价行数。报告「数据量」一节直接引用</td></tr>
+<tr><td><code>offline_ready</code> / <code>offline</code></td><td>出图后检查</code></td><td>图表能否在无网机器打开。false = 会白屏，先修再交付</td></tr>
+<tr><td><code>stale</code> / <code>stale_info</code></td><td>写结果前检查</td><td>距上次生成是否超 30 小时。true = 调度可能停了，先手动跑一次恢复</td></tr>
+<tr><td><code>by_prov</code> / <code>by_product</code> / <code>by_city_top</code></td><td>聚合</td><td>省份/品种/城市三张图的原始数据。<strong>前三者都带 <code>品类</code> 列</strong>（<code>GROUP BY category, prov_short</code>），单品类图只取主导品类那一块</td></tr>
+<tr><td><code>by_category</code> / <code>by_cat_prov</code></td><td>聚合</td><td>品类均价表、品类 × 省份交叉表。<code>category_bar</code> 与 <code>cat_prov_bar</code> 的数据源，也是「不同品类的地域规律一样吗」的唯一证据</td></tr>
+<tr><td><code>price_bins</code></td><td>聚合</td><td>按品类分块的切箱结果：<code>{"苹果": [...], "土豆": [...]}</code>。分布表与分布饼图共用它</td></tr>
+<tr><td><code>price_trend</code></td><td>聚合</td><td>按采集日的价格走势。只有 1 个采集日时返回 1 行，走势图降级为空串（图注会写明原因）</td></tr>
+<tr><td><code>charts</code></td><td>出图</td><td>每张图的路径。缺项 = 该图数据不足被跳过（如只有单品类时 <code>keyword</code> 类对比图降级为空串）</td></tr>
+<tr><td><code>inherited_from</code> / <code>note</code></td><td>离线重放</td><td><code>--offline</code> 重出图时，标注「这批数据的真实采集时间」。取库里 <code>MAX(fetched_at)</code>，不取上一次重放的 <code>generated_at</code>——否则连续 <code>--offline</code> 会写成「继承自离线重放」，自我循环</td></tr>
+</tbody></table>
+
+<p><strong>验证一次完整运行是好的</strong>，看三样东西，缺一不可：</p>
+
+<pre><code># 1) 控制台：六步是否都过、有无 [警告]、组合总数是否对得上预期（默认 632，只跑苹果 248）
+# 2) result.json：offline_ready 必须是 true、db_total_rows 与库里实际行数一致
+# 3) output/：9 张图 HTML + assets/echarts.min.js 是否都在
+# 断网状态下再开一遍图——能正常渲染、无空白，才算通过</code></pre>
+
+<p><strong>从 result.json 到报告</strong>：报告需要的所有数字都在 result.json 里，不需要再读数据库。</p>
+
+<ul>
+<li>数据量段：<code>db_total_rows</code>、<code>clean_report</code> 的四个剔除计数</li>
+<li>地域差异段：<code>by_prov</code> 的前后两张（最高/最低省份与均价、价差倍数）、<code>by_product</code> 的 TOP 品种。<strong>必须按品类分别写</strong>——苹果的「新疆 10.65 最高 / 辽宁 3.48 最低，3.06 倍」和土豆的「山东 1.21 最高 / 内蒙古 0.99 最低，1.22 倍」是两条结论，混成一条就是错的</li>
+<li>品类对比段：<code>by_category</code> 的均价差（苹果约 10 元/公斤 vs 土豆约 1 元/公斤），配 <code>cat_prov_bar</code> 说明「同一套地域规律在两个品类上强度不同」</li>
+<li>价格分布段：<code>price_bins</code> 按品类分块的表（每块的占比分母是该品类总数，不是全库总数）</li>
+<li>价格走势段：<code>price_trend</code> 数组，能画趋势就引走势图，只有 1 个采集日时说明原因</li>
+<li>组合体检段：<code>combo_summary</code>，写清「这轮组合覆盖了多少、哪些被配额截断」</li>
+</ul>
+
+<p>项目 <code>_deliver/</code> 目录里的 gen_report.py / gen_ppt.py 就是这么干的：读 result.json → 填模板 → 出 docx / pptx。<strong>采集、分析、汇报三层各自独立，靠 result.json 这个文件交接。</strong></p>
+
+<h3>常见失败与排查顺序</h3>
+
+<table><thead><tr><th>现象</th><th>先查什么</th></tr></thead><tbody>
+<tr><td>第 0 步就报 503</td><td>是不是窗口内配额已用完；冷却 600s 后重跑，或降 --pages / --budget 先小范围试</td></tr>
+<tr><td>第 6 步撞满登录墙</td><td>这是平台展示上限，正常。看 combo_summary 的 combos_login_wall，确认是额度用尽而不是代码判错</td></tr>
+<tr><td>某组合只有 0 条</td><td>combo_summary 的 combos_no_data：该组合平台真的没挂报价，不是抓取失败</td></tr>
+<tr><td>图表打开白屏</td><td>result.json 的 offline_ready；output/assets/echarts.min.js 在不在，断网再开验证</td></tr>
+<tr><td>价格走势图是空的</td><td>正常降级：历史表只有 1 个采集日。第二天再跑一次，历史表就有 2 个采集日</td></tr>
+<tr><td>stale=true</td><td>scheduler 没在跑；手动跑一次 main.py 恢复新鲜</td></tr>
+<tr><td>某轮 rounds 变大</td><td>配额吃紧或冷却生效，说明第 6 步的预算分轮在起作用——这是对的，不是故障</td></tr>
+</tbody></table>
+
+<div class="practice"><h3>自己动手</h3>
+<ol>
+<li><strong>完整跑一遍</strong>：上面第八节的命令按顺序执行，确认 offline_ready=true、db_total_rows 与库里实际行数一致。</li>
+<li><strong>算一笔配额账</strong>：632 个组合 × 平均 2 页，需要约 1264 个请求；每个窗口 9 个、冷却 600 秒，共几轮？整轮跑完要多久？这就是 result.json 里 rounds 是值得看的字段。</li>
+<li><strong>改坏再修好（理解前缀匹配）</strong>：把 split_place() 里的前缀匹配换成 <code>re.match(r".*?省", place)</code>，跑 tests/test_clean.py——「云南昭通市」的省名断言会失败。改回来，测试恢复绿。</li>
+<li><strong>改坏再修好（理解品类分组）</strong>：把 <code>db.query_stats()</code> 里 <code>by_prov</code> 的 SQL 改成只 <code>GROUP BY prov_short</code>（去掉 category），再跑 <code>main.py --offline</code>——省图会出现「内蒙古 0.99 元/公斤最低」这种把土豆混进苹果的假结论。改回来，恢复正确。<strong>这是本次升级最值得亲手复现一次的错误。</strong></li>
+<li><strong>读一次 combo_summary</strong>：打开 output/result.json，回答三个问题——combos_login_wall 是好事还是坏事？combos_rate_limited &gt; 0 时下一步该做什么？clean_report 里 converted 是几？答得出来说明这篇读懂了。</li>
+</ol></div>
+<p><strong>课题二结束。范式与课题一相同（抓→洗→存→画→说），差异（墙、503 配额、组合展开、断点续抓）全在这一篇。</strong></p>
+</div>
+
+
+<div class="footer">
+<p>项目路径：D:\crawler-course\topic2_market　|　Python 3.12.12　|　Git 仓库已建立<br>
+文档约定：GEB 分形文档（L1 CLAUDE.md → L2 topic CLAUDE.md → L3 文件头注释），每次改动同步更新。</p>
+</div>
+
+
+</body>
+</html>
