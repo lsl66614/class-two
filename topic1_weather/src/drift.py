@@ -28,24 +28,32 @@ from chart_export import render_offline      # noqa: E402
 # ============================================================
 
 def load_history(station: str = config.STATION_ID) -> pd.DataFrame:
-    """读出全部历史预报，按采集日、目标日排序。
+    """读出全部历史预报，按采集时次、目标日排序。
 
     返回空 DataFrame 也要带列名——调用方靠 columns 判断"有没有数据"，
     返回一个没有列的裸 DataFrame 会让下游在 df["x"] 处抛 KeyError。
+
+    fetched_date 是采集时次（YYYY-MM-DD HH:MM），另外派生两列：
+      fetch_day  —— 采集日（YYYY-MM-DD），判断"够不够两天数据"用它
+      slot_label —— 展示用的时次标签，同一天两次采集要能区分开
     """
-    cols = ["forecast_date", "fetched_date", "lead_days", "high_temp",
-            "low_temp", "day_text", "night_text"]
+    cols = ["forecast_date", "fetched_date", "fetch_day", "lead_days", "high_temp",
+            "low_temp", "day_text", "night_text", "source"]
     with db.get_engine().connect() as conn:
         rows = conn.execute(text("""
             SELECT forecast_date, fetched_date, lead_days,
-                   high_temp, low_temp, day_text, night_text
+                   high_temp, low_temp, day_text, night_text,
+                   COALESCE(source, 'live') AS source
             FROM forecast_history
             WHERE station_id = :station
             ORDER BY fetched_date, forecast_date
         """), {"station": station}).mappings().all()
     if not rows:
         return pd.DataFrame(columns=cols)
-    return pd.DataFrame([dict(r) for r in rows], columns=cols)
+    df = pd.DataFrame([dict(r) for r in rows], columns=cols)
+    # 兼容旧数据：若 fetched_date 只有日期（迁移没跑到的库），fetch_day 取它自己
+    df["fetch_day"] = df["fetched_date"].str.slice(0, 10)
+    return df
 
 
 # ============================================================
@@ -55,14 +63,21 @@ def load_history(station: str = config.STATION_ID) -> pd.DataFrame:
 def build_drift(history: pd.DataFrame) -> dict:
     """计算预报漂移。返回结构化结果，供出图、汇总与写 result.json。
 
-    "漂移"的定义：同一个 forecast_date，在不同 fetched_date 上的预报不一样。
+    "漂移"的定义：同一个 forecast_date，在不同采集时次上的预报不一样。
     这正是"我们 12-16 预报 12-18 是小雪，12-17 改成中雪了吗"要回答的问题。
+
+    两个门槛分开判，含义不同：
+      fetch_days —— 采集**日**数量，少于 DRIFT_MIN_FETCH_DAYS 就降级。
+                    这是"跨天"的口径：同一天内两次采集的差异是日内抖动，
+                    不是"隔天改口"，不能算作漂移分析有数据。
+      slots      —— 采集**时次**数量，出图按它分组，同一天两次采集各一条线。
 
     数据量不足时优雅降级：只有一个采集日就无从比较，返回
     {"ready": False, "reason": ...}，不抛异常、不出图。
     """
     empty = {
-        "ready": False, "reason": "", "fetch_days": [],
+        "ready": False, "reason": "", "fetch_days": [], "fetch_slots": [],
+        "sources": {"live": 0, "demo": 0, "demo_slots": [], "has_demo": False},
         "targets": [], "changed_targets": [], "temp_shifts": [],
         "weather_changes": [], "summary": {},
     }
@@ -70,11 +85,15 @@ def build_drift(history: pd.DataFrame) -> dict:
         empty["reason"] = "forecast_history 为空，还没有任何采集记录"
         return empty
 
-    fetch_days = sorted(history["fetched_date"].dropna().unique().tolist())
+    fetch_days = sorted(history["fetch_day"].dropna().unique().tolist())
+    fetch_slots = sorted(history["fetched_date"].dropna().unique().tolist())
     if len(fetch_days) < config.DRIFT_MIN_FETCH_DAYS:
         empty["reason"] = (f"只有 {len(fetch_days)} 个采集日（{', '.join(fetch_days)}），"
-                           f"漂移分析至少需要 {config.DRIFT_MIN_FETCH_DAYS} 个采集日")
+                           f"漂移分析至少需要 {config.DRIFT_MIN_FETCH_DAYS} 个采集日。"
+                           f"当前有 {len(fetch_slots)} 个采集时次，"
+                           f"同一天内的多次采集算日内抖动，不算跨天改口")
         empty["fetch_days"] = fetch_days
+        empty["fetch_slots"] = fetch_slots
         return empty
 
     targets, changed, temp_shifts, weather_changes = [], [], [], []
@@ -85,6 +104,8 @@ def build_drift(history: pd.DataFrame) -> dict:
         for _, r in grp.iterrows():
             versions.append({
                 "fetched_date": r["fetched_date"],
+                "fetch_day": r["fetch_day"],
+                "source": r.get("source") or "live",
                 "lead_days": None if pd.isna(r["lead_days"]) else int(r["lead_days"]),
                 "high": None if pd.isna(r["high_temp"]) else float(r["high_temp"]),
                 "low": None if pd.isna(r["low_temp"]) else float(r["low_temp"]),
@@ -147,11 +168,34 @@ def build_drift(history: pd.DataFrame) -> dict:
         "ready": True,
         "reason": "",
         "fetch_days": fetch_days,
+        "fetch_slots": fetch_slots,
+        "sources": _count_sources(history),
         "targets": targets,
         "changed_targets": changed,
         "temp_shifts": temp_shifts,
         "weather_changes": weather_changes,
-        "summary": _summarize(fetch_days, targets, changed, temp_shifts, weather_changes),
+        "summary": _summarize(fetch_days, fetch_slots, targets, changed,
+                              temp_shifts, weather_changes),
+    }
+
+
+def _count_sources(history: pd.DataFrame) -> dict:
+    """按 source 统计采集时次，用于在结果里声明演示数据占比。
+
+    为什么要统计：seed_drift_demo.py 注入的历史是**演示数据**，不是真实采集。
+    报告与答辩时必须能说清"这 3 个时次里有 2 个是演示的"。
+    结果里只给数字，不隐藏；隐藏演示数据等于伪造实验记录。
+    """
+    if history.empty or "source" not in history.columns:
+        return {"live": 0, "demo": 0, "demo_slots": [], "has_demo": False}
+    slots = (history.groupby("source")["fetched_date"]
+             .apply(lambda s: sorted(s.dropna().unique().tolist())).to_dict())
+    demo_slots = slots.get("demo", [])
+    return {
+        "live": len(slots.get("live", [])),
+        "demo": len(demo_slots),
+        "demo_slots": demo_slots,
+        "has_demo": bool(demo_slots),
     }
 
 
@@ -173,7 +217,8 @@ def _describe_change(item: dict) -> str:
     return "；".join(p for p in (day, night) if p)
 
 
-def _summarize(fetch_days, targets, changed, temp_shifts, weather_changes) -> dict:
+def _summarize(fetch_days, fetch_slots, targets, changed, temp_shifts,
+               weather_changes) -> dict:
     """把漂移压成几句能直接念出来的结论。"""
     if not targets:
         return {"headline": "无可分析的目标日", "max_temp_shift": None, "n_changed": 0}
@@ -181,7 +226,8 @@ def _summarize(fetch_days, targets, changed, temp_shifts, weather_changes) -> di
     for s in temp_shifts:
         if biggest is None or abs(s["delta"]) > abs(biggest["delta"]):
             biggest = s
-    parts = [f"{len(fetch_days)} 个采集日，覆盖 {len(targets)} 个目标日"]
+    parts = [f"{len(fetch_days)} 个采集日 {len(fetch_slots)} 个时次，"
+             f"覆盖 {len(targets)} 个目标日"]
     if changed:
         parts.append(f"{len(changed)} 个目标日的预报被改过")
     else:
@@ -207,10 +253,14 @@ def _summarize(fetch_days, targets, changed, temp_shifts, weather_changes) -> di
 # ============================================================
 
 def render_drift_chart(drift: dict, history: pd.DataFrame) -> str | None:
-    """预报漂移折线：X 轴是目标日，每条线是一个采集日，看同一目标日的预报怎么变。
+    """预报漂移折线：X 轴是目标日，每条线是一个采集时次，看同一目标日的预报怎么变。
 
-    为什么这样画：漂移的本质是"同一个 X 值（目标日）上有多条 Y 值（不同采集日的预报）"。
-    折线按采集日分组，两条线的间距就是漂移量，一眼能看出预报是收敛还是发散。
+    为什么这样画：漂移的本质是"同一个 X 值（目标日）上有多条 Y 值（不同时次的预报）"。
+    折线按采集时次分组，两条线的间距就是漂移量，一眼能看出预报是收敛还是发散。
+
+    按 fetched_date（时次）分组而不是按 fetch_day（采集日）：
+    同一天 07:00 与 19:00 两次采集是两个独立的预报版本，合并成一条线会把
+    "傍晚改口"这件事藏进同一条线里，图上就看不出来了。
     """
     if not drift.get("ready"):
         return None
@@ -221,12 +271,14 @@ def render_drift_chart(drift: dict, history: pd.DataFrame) -> str | None:
     dates = sorted(history["forecast_date"].dropna().unique().tolist())
     line.add_xaxis(dates)
 
-    for fday, grp in history.groupby("fetched_date", sort=True):
+    slots = sorted(history["fetched_date"].dropna().unique().tolist())
+    for fslot in slots:
+        grp = history[history["fetched_date"] == fslot]
         m = grp.set_index("forecast_date")
         highs = [None if d not in m.index or pd.isna(m.loc[d, "high_temp"])
                  else float(m.loc[d, "high_temp"]) for d in dates]
         line.add_yaxis(
-            f"{fday} 预报", highs, is_smooth=True,
+            f"{fslot} 预报", highs, is_smooth=True,
             is_connect_nones=True,          # 某个目标日当天没报也要把线连上
             label_opts=opts.LabelOpts(is_show=False),
         )
@@ -234,7 +286,8 @@ def render_drift_chart(drift: dict, history: pd.DataFrame) -> str | None:
     line.set_global_opts(
         title_opts=opts.TitleOpts(
             title="预报漂移：同一目标日的最高温预报演进",
-            subtitle=f"{len(drift['fetch_days'])} 个采集日 · 线间距即改口幅度"),
+            subtitle=f"{len(drift['fetch_days'])} 个采集日 {len(slots)} 个时次 · "
+                     f"线间距即改口幅度"),
         yaxis_opts=opts.AxisOpts(name="最高气温 ℃",
                                  splitline_opts=opts.SplitLineOpts(is_show=True)),
         xaxis_opts=opts.AxisOpts(name="被预报的目标日"),
@@ -257,6 +310,8 @@ def analyze(station: str = config.STATION_ID) -> dict:
         "ready": drift["ready"],
         "reason": drift["reason"],
         "fetch_days": drift["fetch_days"],
+        "fetch_slots": drift["fetch_slots"],
+        "sources": drift.get("sources") or {},
         "n_targets": len(drift.get("targets") or []),
         "n_changed": drift["summary"].get("n_changed", 0),
         "summary": drift["summary"],

@@ -65,40 +65,52 @@ def _check_stale() -> dict:
             "threshold_hours": STALE_HOURS,
             "note": "数据陈旧，调度可能已停止" if is_stale else "数据新鲜"}
 
-# 默认采集的省份：全国口径 + 苹果主产区。
-# 每增加一个省份就多 31 个组合（每个品种一个），轮次随之增加，不要一次铺满全国 34 个。
+# 默认采集的省份：全国口径 + 主产区（苹果、土豆的产区高度重叠，共用一份即可）。
+# 每增加一个省份就多「品种数」个组合，轮次随之增加，不要一次铺满全国 34 个。
 DEFAULT_PROVINCES = ["全国", "山东", "陕西", "甘肃", "山西", "河南", "辽宁", "新疆"]
 
 
-def expand_combos(category: str = "苹果",
+def expand_combos(categories: list[str] | None = None,
                   provinces: list[str] | None = None,
                   breeds: list[str] | None = None) -> list[dict]:
-    """展开「品种 × 省份」组合。
+    """展开「品类 × 品种 × 省份」组合。
 
     每个组合在惠农网上有**独立的 5 页免费额度**与独立的声明总数，
     所以遍历组合是合法扩大样本的手段，不是绕过限制——第 6 页的登录墙对每个组合照样存在。
 
-    参数为空时取全部品种 + DEFAULT_PROVINCES。
+    categories 为空时取 config.CATEGORIES 的全部品类（苹果 + 土豆）。
+    方案原文举例「苹果、土豆」，两个品类各有独立的品种表与独立配额，
+    因此跨品类展开比单品类多一倍样本，且能回答「同为产地，苹果和土豆的价差结构是否一样」。
+    breeds 只在**单品类**时生效；多品类时各自取自己的全部品种（品种名跨品类不通用）。
+
     返回 [{category, breed, breed_id, prov, prov_id}]，全国排最前：
     它覆盖所有产区、抓到的省份最多，是最有价值的一批数据。
     """
+    categories = categories or list(config.CATEGORIES.keys())
     provinces = provinces or DEFAULT_PROVINCES
-    breed_map = config.BREEDS.get(category, {})
-    breeds = breeds or list(breed_map.keys())
-
     ordered_provs = sorted(provinces, key=lambda p: (p != "全国", provinces.index(p)))
 
     combos = []
-    for breed in breeds:
-        bid = breed_map[breed]
-        for prov in ordered_provs:
-            combos.append({
-                "category": category,
-                "breed": breed,
-                "breed_id": bid,
-                "prov": prov,
-                "prov_id": config.PROVINCES[prov],
-            })
+    for category in categories:
+        breed_map = config.BREEDS.get(category, {})
+        if not breed_map:
+            log.warning("品类 %s 没有品种表（config.BREEDS），跳过", category)
+            continue
+        # 单品类时才允许用 breeds 参数筛选；多品类下品种名不通用，各取全部
+        cat_breeds = breeds if (breeds and len(categories) == 1) else list(breed_map.keys())
+        for breed in cat_breeds:
+            bid = breed_map.get(breed)
+            if bid is None:
+                log.warning("品类 %s 没有品种 %s，跳过", category, breed)
+                continue
+            for prov in ordered_provs:
+                combos.append({
+                    "category": category,
+                    "breed": breed,
+                    "breed_id": bid,
+                    "prov": prov,
+                    "prov_id": config.PROVINCES[prov],
+                })
     return combos
 
 
@@ -142,10 +154,14 @@ def run_once(combos: list[dict] | None = None, max_pages: int | None = None,
                 log.warning("      旧 result.json 读不出来（%s），采集口径留空", e)
         report = dict(report)
         report["offline_replay"] = True
-        report["note"] = (f"本次为离线重放（只重出图，未联网）；"
-                          f"采集口径继承自 {inherited or '无（首次运行，无历史可继承）'}")
-        if inherited:
-            log.info("      采集口径继承自上次真实采集 %s", inherited)
+        # 继承时间取**库里最新一行的 fetched_at**，不取上次 result.json 的 generated_at。
+        # generated_at 每次重放都会刷新，连续 --offline 会把"继承自"写成"上一次重放"，
+        # 链条与真实采集脱钩；fetched_at 只在真实写入时更新，是唯一干净的来源。
+        origin = db.last_fetched_at() or report.get("inherited_from") or inherited
+        report["inherited_from"] = origin
+        report["note"] = (f"采集口径继承自真实采集 {origin or '无（首次运行，无历史可继承）'}")
+        if origin:
+            log.info("      采集口径继承自真实采集 %s", origin)
         log.info("      读入 %d 行", len(df))
     else:
         combos = combos or expand_combos()
@@ -246,6 +262,9 @@ def run_once(combos: list[dict] | None = None, max_pages: int | None = None,
         "dist_table": analyze.render_dist_table(stats["all_prices"]),
         "dist_pie": analyze.render_dist_pie(stats["all_prices"]),
         "price_trend": analyze.render_price_trend(stats["price_trend"]),
+        # 跨品类（2026-12-17 升级）：单品类时这两张自动返回空串
+        "category_bar": analyze.render_category_bar(stats["by_category"]),
+        "cat_prov_bar": analyze.render_cat_prov_bar(stats["by_cat_prov"]),
     }
     for k, v in charts.items():
         log.info("      %s: %s", k, v or "（数据不足，跳过）")
@@ -283,8 +302,10 @@ def run_once(combos: list[dict] | None = None, max_pages: int | None = None,
         "stale": stale["stale"], "stale_info": stale,
         "by_prov": stats["by_prov"].to_dict("records"),
         "by_product": stats["by_product"].to_dict("records"),
+        "by_category": stats["by_category"].to_dict("records"),
+        "by_cat_prov": stats["by_cat_prov"].to_dict("records"),
         "by_city_top": stats["by_city"].head(15).to_dict("records"),
-        "price_bins": analyze.price_bins(stats["all_prices"]),
+        "price_bins": analyze.price_bins_by_category(stats["all_prices"]),
         "price_trend": stats["price_trend"].to_dict("records"),
         "charts": charts,
     }
@@ -292,15 +313,18 @@ def run_once(combos: list[dict] | None = None, max_pages: int | None = None,
     out.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
 
     log.info("===== 地域差异结论 =====")
-    if not stats["by_prov"].empty:
-        top = stats["by_prov"].iloc[0]
-        bottom = stats["by_prov"].iloc[-1]
-        log.info("最高：%s 均价 %s 元/公斤（%s 条）",
-                 top["省份"], top["均价"], top["条数"])
-        log.info("最低：%s 均价 %s 元/公斤（%s 条）",
-                 bottom["省份"], bottom["均价"], bottom["条数"])
-        if bottom["均价"]:
-            log.info("价差倍数：%s 倍", round(top["均价"] / bottom["均价"], 2))
+    # by_prov 现在按 (品类, 省份) 分组：两个品类混着比"最高/最低"会把土豆的
+    # 1 元/公斤和苹果的 10 元/公斤算成同一张榜单，价差倍数毫无意义。
+    # 所以逐个品类各报一次。
+    if not stats["by_prov"].empty and "品类" in stats["by_prov"].columns:
+        for cat, g in stats["by_prov"].groupby("品类"):
+            top, bottom = g.iloc[0], g.iloc[-1]
+            log.info("[%s] 最高：%s 均价 %s 元/公斤（%s 条）；最低：%s 均价 %s 元/公斤（%s 条）",
+                     cat, top["省份"], top["均价"], top["条数"],
+                     bottom["省份"], bottom["均价"], bottom["条数"])
+            if bottom["均价"]:
+                log.info("[%s] 价差倍数：%s 倍", cat,
+                         round(top["均价"] / bottom["均价"], 2))
     if offline:
         log.info("库里累计 %d 行（离线重放，未联网、未新增）", total_rows)
     else:
@@ -311,9 +335,10 @@ def run_once(combos: list[dict] | None = None, max_pages: int | None = None,
 
 
 def _parse_args(argv=None):
-    ap = argparse.ArgumentParser(description="课题二 惠农网苹果行情采集")
+    ap = argparse.ArgumentParser(description="课题二 惠农网农产品行情采集（苹果 / 土豆）")
+    ap.add_argument("--categories", help="逗号分隔的品类名，默认全部（苹果,土豆）")
     ap.add_argument("--provinces", help="逗号分隔的省份名，默认全国+主产区")
-    ap.add_argument("--breeds", help="逗号分隔的品种名，默认全部 31 个")
+    ap.add_argument("--breeds", help="逗号分隔的品种名（仅单品类时生效），默认该品类全部品种")
     ap.add_argument("--pages", type=int, default=config.MAX_PAGES, help="每组合最多页数")
     ap.add_argument("--budget", type=int, default=config.REQUEST_BUDGET, help="每轮请求预算")
     ap.add_argument("--cooldown", type=int, default=config.RATE_LIMIT_BACKOFF,
@@ -331,14 +356,15 @@ if __name__ == "__main__":
         run_once(offline=True)
         sys.exit(0)
 
+    cats = args.categories.split(",") if args.categories else None
     provs = args.provinces.split(",") if args.provinces else None
     breeds = args.breeds.split(",") if args.breeds else None
-    combos = expand_combos(provinces=provs, breeds=breeds)
+    combos = expand_combos(categories=cats, provinces=provs, breeds=breeds)
 
     if args.dry_run:
         log.info("共 %d 个组合：", len(combos))
         for c in combos:
-            log.info("  %s/%s  cdlist-%s-%s-%s-0-0-1/", c["breed"], c["prov"],
+            log.info("  %s/%s/%s  cdlist-%s-%s-%s-0-0-1/", c["category"], c["breed"], c["prov"],
                      config.CATEGORIES[c["category"]], c["breed_id"], c["prov_id"])
     else:
         run_once(combos, max_pages=args.pages, budget=args.budget,

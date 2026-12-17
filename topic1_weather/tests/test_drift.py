@@ -167,5 +167,71 @@ check("analyze 统计到 1 个改口目标日", r["n_changed"] == 1, f"实际 {r
 if r["chart"]:
     Path(r["chart"]).unlink(missing_ok=True)
 
+# ============================================================
+# 7. 同一天两次采集：必须各留一行，不能被覆盖
+#    这是本次修复的核心。旧实现 fetched_date 只到日，07:00 与 19:00
+#    共用主键，后一次 UPDATE 掉前一次，漂移分析永远只有一个版本。
+# ============================================================
+print("\n[7] 同一天两次采集")
+_reset()
+db.insert_forecast_history([
+    # 同一天 07:00 报 12-18 晴 6℃
+    {**_row("2026-12-17 07:00", "2026-12-18", "晴", 6, -1, lead=1)},
+    # 同一天 19:00 改口成小雪 2℃
+    {**_row("2026-12-17 19:00", "2026-12-18", "小雪", 2, -3, lead=1)},
+])
+h = drift.load_history()
+check("同一天两次采集各留一行", len(h) == 2, f"实际 {len(h)} 行")
+check("两个时次都被识别", sorted(h["fetched_date"].unique().tolist())
+      == ["2026-12-17 07:00", "2026-12-17 19:00"],
+      f"实际 {sorted(h['fetched_date'].unique().tolist())}")
+check("同一天只算 1 个采集日", h["fetch_day"].nunique() == 1,
+      f"实际 {h['fetch_day'].unique().tolist()}")
+
+d = drift.build_drift(h)
+check("同一天两次采集不构成跨天漂移（ready=False）", d["ready"] is False,
+      f"实际 ready={d['ready']}")
+check("降级原因写明时次数量", "2 个采集时次" in d["reason"], f"实际 {d['reason']}")
+check("降级原因说明日内抖动不算改口", "日内" in d["reason"], f"实际 {d['reason']}")
+
+
+# ============================================================
+# 8. 跨天 + 当天两次：既算跨天漂移，也保留时次区分
+# ============================================================
+print("\n[8] 跨天且当天两次采集")
+_reset()
+db.insert_forecast_history([
+    _row("2026-12-16 07:00", "2026-12-18", "多云", 5, -1, lead=2),
+    _row("2026-12-17 07:00", "2026-12-18", "小雪", 2, -3, lead=1),
+    _row("2026-12-17 19:00", "2026-12-18", "中雪", 1, -4, lead=1),
+])
+d = drift.build_drift(drift.load_history())
+check("ready=True（2 个采集日）", d["ready"] is True, f"实际 {d['ready']}")
+check("采集日 2 个", len(d["fetch_days"]) == 2, f"实际 {d['fetch_days']}")
+check("采集时次 3 个", len(d["fetch_slots"]) == 3, f"实际 {d['fetch_slots']}")
+check("headline 同时报采集日与时次",
+      "2 个采集日" in d["summary"]["headline"] and "3 个时次" in d["summary"]["headline"],
+      f"实际 {d['summary']['headline']}")
+
+t18 = [t for t in d["targets"] if t["forecast_date"] == "2026-12-18"][0]
+check("12-18 有三个版本", t18["n_versions"] == 3, f"实际 {t18['n_versions']}")
+check("累计最高温漂移 5→1 = -4℃", t18["total_high_shift"] == -4.0,
+      f"实际 {t18['total_high_shift']}")
+check("每次改口都记录（多云→小雪→中雪）",
+      [(x["text_from"], x["text_to"]) for x in t18["deltas"]]
+      == [("多云", "小雪"), ("小雪", "中雪")],
+      f"实际 {[(x['text_from'], x['text_to']) for x in t18['deltas']]}")
+
+# 出图必须按 3 个时次画 3 条线
+r = drift.analyze()
+check("跨天有数据时出图", r["chart"] and r["chart"].endswith("forecast_drift.html"),
+      f"实际 {r['chart']}")
+if r["chart"]:
+    html = Path(r["chart"]).read_text(encoding="utf-8")
+    for slot in ("2026-12-16 07:00", "2026-12-17 07:00", "2026-12-17 19:00"):
+        check(f"图上含时次 {slot} 的折线", slot in html, "HTML 里找不到该时次标签")
+    Path(r["chart"]).unlink(missing_ok=True)
+
+
 print(f"\n===== {PASS} 通过 / {FAIL} 失败 =====")
 sys.exit(1 if FAIL else 0)

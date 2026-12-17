@@ -115,7 +115,7 @@ def run_once(keywords=None, pages: int = config.MAX_PAGES, offline: bool = False
 
     log.info("[3/4] 入库")
     db.init_schema()
-    n = db.upsert_items(df, fetched_at)
+    n = db.upsert_items(df, fetched_at, report.get("sku_keyword_pairs"))
     log.info("      写入 jd_item %d 行（sku 唯一键幂等）", n)
     h = db.insert_price_history(df, fetched_at)
     log.info("      追加 jd_price_history %d 行（采集日 %s，同日重跑覆盖）",

@@ -138,9 +138,24 @@ check("白天多云、夜间小雪 → 命中雨雪", "雨雪" in a["tags"], f"�
 
 
 # ============================================================
-# 7. 打分边界
+# 7. 大风：10 级及以上曾经漏判（range(6, 10) 只到 9）
 # ============================================================
-print("\n[7] 打分边界")
+print("\n[7] 大风级数边界")
+for level, want in ((5, False), (6, True), (9, True), (10, True), (11, True), (12, True)):
+    a = _one(day_text="晴", high_temp=10, low_temp=2, day_wind=f"北风{level}级")
+    check(f"{level} 级风 {'命中' if want else '不命中'}大风",
+          ("大风" in a["tags"]) == want, f"实际 {a['tags']}")
+
+a = _one(day_text="晴", high_temp=10, low_temp=2, night_wind="西北风10级")
+check("夜间 10 级风同样命中", "大风" in a["tags"], f"实际 {a['tags']}")
+
+a = _one(day_text="晴", high_temp=10, low_temp=2, day_wind="北风3-4级")
+check("3-4 级区间取上限 4，不命中大风", "大风" not in a["tags"], f"实际 {a['tags']}")
+
+
+# ============================================================
+# 8. 打分边界
+# ============================================================print("\n[7] 打分边界")
 a = _one(day_text="晴", high_temp=38, low_temp=2)
 check("高温 + 温差大 叠加后仍在 0-100 内", 0 <= a["score"] <= 100, f"实际 {a['score']}")
 

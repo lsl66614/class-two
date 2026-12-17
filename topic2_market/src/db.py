@@ -182,6 +182,18 @@ def count_rows() -> int:
         return int(conn.execute(text("SELECT COUNT(*) FROM market_quote")).scalar() or 0)
 
 
+def last_fetched_at() -> str | None:
+    """库里最新一行的采集时间。离线重放用它标注"这批数据的真实来源"。
+
+    为什么不读 result.json 的 generated_at：离线重放会把 generated_at 刷新成"刚才"，
+    连续重放几次后，"继承自"就变成"继承自上一次重放"，链条与真实采集脱钩。
+    表里的 fetched_at 只在真实写入时更新，是唯一不会被重放污染的来源。
+    """
+    with get_engine().connect() as conn:
+        v = conn.execute(text("SELECT MAX(fetched_at) FROM market_quote")).scalar()
+    return str(v) if v else None
+
+
 def load_snapshot(limit: int | None = None) -> pd.DataFrame:
     """从快照表读回已采集的报价，供 `--offline` 跳过联网重出图。
 
@@ -207,31 +219,55 @@ def query_stats() -> dict[str, pd.DataFrame]:
     # 挡掉"3 条报价就能上均价榜"的噪声省/品种）。城市保持 2：城市比省更碎。
     prov_floor, prod_floor = config.PROV_MIN_N, config.PRODUCT_MIN_N
     with eng.connect() as conn:
+        # 省份聚合必须带品类（2026-12-17 升级）。
+        # 库里同时有两个品类后，只按 prov_short 分组会把土豆的 1 元/公斤
+        # 和苹果的 10 元/公斤算进同一个省均值——那不是地域差异，是品类差异
+        # 被误报成地域差异。实测踩过：旧查询给出「内蒙古 0.99 最低」，
+        # 而内蒙古库里只有土豆、没有苹果。
         by_prov = pd.read_sql(text(f"""
-            SELECT prov_short AS 省份, COUNT(*) AS 条数,
+            SELECT category AS 品类, prov_short AS 省份, COUNT(*) AS 条数,
                    ROUND(AVG(price_kg),2) AS 均价,
                    ROUND(MIN(price_kg),2) AS 最低, ROUND(MAX(price_kg),2) AS 最高
-            FROM market_quote WHERE prov_short IS NOT NULL AND prov_short<>''
-            GROUP BY prov_short HAVING 条数>={prov_floor} ORDER BY 均价 DESC
+            FROM market_quote
+            WHERE prov_short IS NOT NULL AND prov_short<>'' AND price_kg IS NOT NULL
+            GROUP BY category, prov_short HAVING 条数>={prov_floor}
+            ORDER BY 品类, 均价 DESC
         """), conn)
 
+        # 品种聚合同样带品类：两个品类的品种表独立，「黄心土豆」和「黄元帅」
+        # 不是同一层级的东西，混在一张榜里没有可比性。
+        #
+        # product = category 的行要排除：那是「全国口径不筛品种」时抓到的报价，
+        # 卖家自己没标品种，页面 product 就显示品类名。把它当成一个叫「苹果」的
+        # 品种排进榜里，读者会以为存在这么个品种，而它的 6.71 元均价其实是
+        # 全部苹果品种的混合值——既不是品种均价，又把其他品种的位次挤乱。
         by_product = pd.read_sql(text(f"""
-            SELECT product AS 品种, COUNT(*) AS 条数,
+            SELECT category AS 品类, product AS 品种, COUNT(*) AS 条数,
                    ROUND(AVG(price_kg),2) AS 均价,
                    ROUND(MIN(price_kg),2) AS 最低, ROUND(MAX(price_kg),2) AS 最高
-            FROM market_quote GROUP BY product HAVING 条数>={prod_floor}
-            ORDER BY 均价 DESC
+            FROM market_quote
+            WHERE price_kg IS NOT NULL AND product <> category
+            GROUP BY category, product HAVING 条数>={prod_floor}
+            ORDER BY 品类, 均价 DESC
         """), conn)
 
-        # prov_short 一起取出：箱线图要按省份分组，只给价格列就画不出地域差异
+        # prov_short 一起取出：箱线图要按省份分组，只给价格列就画不出地域差异。
+        # 品类也要取：价格区间分布必须按品类分开统计，苹果与土豆的量级差 6 倍，
+        # 混在一起「0-2 元/公斤」那档全是土豆，读图的人会以为苹果也很便宜。
         all_prices = pd.read_sql(text(
-            "SELECT price_kg, prov_short FROM market_quote"), conn)
+            "SELECT price_kg, prov_short, category AS 品类 FROM market_quote"),
+            conn)
 
+        # 城市聚合带品类：实测 15 个城市同时有苹果与土豆的报价（山东潍坊、河北保定…）。
+        # 不带品类分组时，这些城市的「均价」是两类农产品的混合值——
+        # 潍坊苹果 8 元、土豆 1.2 元，混出来的数既不是苹果价也不是土豆价，
+        # 却会以「潍坊 6.5 元」的形态挤进高价城市榜。城市比省份更碎，
+        # 单城市单品类往往只有 1~2 条，所以品类维度必须先分再筛，不能先筛再分。
         by_city = pd.read_sql(text("""
-            SELECT prov_short AS 省份, city AS 城市, COUNT(*) AS 条数,
+            SELECT category AS 品类, prov_short AS 省份, city AS 城市, COUNT(*) AS 条数,
                    ROUND(AVG(price_kg),2) AS 均价
-            FROM market_quote WHERE city IS NOT NULL
-            GROUP BY prov_short, city HAVING 条数>=2 ORDER BY 均价 DESC
+            FROM market_quote WHERE city IS NOT NULL AND price_kg IS NOT NULL
+            GROUP BY category, prov_short, city HAVING 条数>=2 ORDER BY 品类, 均价 DESC
         """), conn)
 
         # 覆盖广度：distinct 计数，不设样本阈值。
@@ -246,6 +282,40 @@ def query_stats() -> dict[str, pd.DataFrame]:
             FROM market_quote
         """), conn).iloc[0].to_dict()
 
+        # 品类维度：跨品类对比的原料。苹果与土豆的品种表完全独立，
+        # 只有按 category 分组才能回答"同为产地，苹果和土豆的价差结构一样吗"。
+        # 样本下限用 PRODUCT_MIN_N 同档：品类下品种多，单品类 5 条以下的均值没有代表性。
+        by_category = pd.read_sql(text(f"""
+            SELECT category AS 品类, COUNT(*) AS 条数,
+                   ROUND(AVG(price_kg),2) AS 均价,
+                   ROUND(MIN(price_kg),2) AS 最低, ROUND(MAX(price_kg),2) AS 最高,
+                   COUNT(DISTINCT product) AS 品种数,
+                   COUNT(DISTINCT prov_short) AS 省份数
+            FROM market_quote WHERE price_kg IS NOT NULL
+            GROUP BY category HAVING 条数>={prod_floor} ORDER BY 均价 DESC
+        """), conn)
+
+        # 品类 × 省份：同一省份里两个品类各卖什么价。
+        #
+        # 只保留**两个品类都有样本**的省份，过滤在 SQL 里做（2026-12-17 修正）。
+        # 旧版只写了 `HAVING 条数>=3`，注释却说"只保留两边都有样本的省份"——
+        # 实际返回了 13 个单边省份（内蒙古只有土豆、四川只有苹果…），
+        # 全靠 analyze 层 pivot 后的 dropna 兜底。数据本身不合规，
+        # 任何直接读 by_cat_prov 的消费者（报告、导出、二次分析）都会拿到错的行。
+        # 单边省份画不出对比——那只是一根柱子，不是价差。
+        by_cat_prov = pd.read_sql(text("""
+            WITH s AS (
+                SELECT category AS 品类, prov_short AS 省份, COUNT(*) AS 条数,
+                       ROUND(AVG(price_kg),2) AS 均价
+                FROM market_quote
+                WHERE prov_short IS NOT NULL AND prov_short<>'' AND price_kg IS NOT NULL
+                GROUP BY category, prov_short HAVING 条数>=3
+            )
+            SELECT * FROM s
+            WHERE 省份 IN (SELECT 省份 FROM s GROUP BY 省份 HAVING COUNT(DISTINCT 品类)>=2)
+            ORDER BY 省份, 品类
+        """), conn)
+
         # 价格走势：按采集日聚合。只算有省份归属的行——产地拆不出省的报价
         # 连"哪里的价格"都说不清，混进均值只会让曲线失真。
         # 只有 1 个采集日时返回 1 行，走势图画不出趋势，调用方据此降级。
@@ -259,4 +329,5 @@ def query_stats() -> dict[str, pd.DataFrame]:
         """), conn)
     return {"by_prov": by_prov, "by_product": by_product,
             "all_prices": all_prices, "by_city": by_city,
+            "by_category": by_category, "by_cat_prov": by_cat_prov,
             "coverage": coverage, "price_trend": price_trend}

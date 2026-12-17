@@ -1,6 +1,7 @@
 """
 [INPUT]: 依赖 config 的 API 地址、请求头与冷却秒数；依赖 requests/tenacity 做带退避的 HTTP 调用
-[OUTPUT]: 导出 fetch_forecast() 返回 7 天预报原始 dict、fetch_now() 返回实时观测原始 dict
+[OUTPUT]: 导出 fetch_forecast() 返回 7 天预报原始 dict、fetch_now() 返回实时观测原始 dict、
+          BusinessError（不可重试的业务错误）
 [POS]: topic1_weather 的采集层，只负责"把 JSON 拿回来"，不做任何字段裁剪与清洗；上层 pipeline 消费其返回值
 [PROTOCOL]: 更新本头后同步检查 topic1_weather/CLAUDE.md
 """
@@ -9,7 +10,7 @@ import logging
 import time
 
 import requests
-from tenacity import retry, stop_after_attempt, wait_exponential
+from tenacity import retry, retry_if_not_exception_type, stop_after_attempt, wait_exponential
 
 import config
 
@@ -17,6 +18,14 @@ log = logging.getLogger(__name__)
 
 # 上一次请求的结束时刻。冷却按"两次请求之间"计算，而不是"调用前固定睡一次"。
 _last_request_at = 0.0
+
+
+class BusinessError(ValueError):
+    """接口应答成功但业务失败（code != 0 / data 为空）。
+
+    单独成类是为了让 tenacity 不重试它：站点号写错、接口改字段这类错误
+    重试一百次也是同样的结果，只会白白多打几次目标、加剧 WAF 风险。
+    """
 
 
 def _cooldown() -> None:
@@ -38,6 +47,9 @@ def _cooldown() -> None:
 
 @retry(stop=stop_after_attempt(config.RETRY_TIMES),
        wait=wait_exponential(multiplier=1, min=config.COOLDOWN_SEC, max=10),
+       # 业务错误不重试：站点号无效、接口改字段，重试不会变好。
+       # 网络类错误（连接失败、超时、5xx）照旧重试。
+       retry=retry_if_not_exception_type(BusinessError),
        reraise=True)
 def _get_json(url: str, params: dict | None = None) -> dict:
     global _last_request_at
@@ -53,7 +65,7 @@ def _get_json(url: str, params: dict | None = None) -> dict:
 
     # 接口用 code=0 + msg=success 表示成功，data 为空说明站点号无效
     if payload.get("code") != 0 or not payload.get("data"):
-        raise ValueError(f"接口返回异常: {payload}")
+        raise BusinessError(f"接口返回异常: {payload}")
     return payload
 
 

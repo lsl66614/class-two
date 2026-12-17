@@ -5,6 +5,8 @@
 [PROTOCOL]: 更新本头后同步检查 topic1_weather/CLAUDE.md
 """
 
+import re
+
 # ============================================================
 # 规则表：(条件函数, 标签, 建议文案)
 # 条件函数签名为 cond(row, hit)：hit 是已命中的标签集合，
@@ -64,6 +66,18 @@ def _has_precip(hit) -> bool:
     return bool(hit & {"冻雨", "雨雪", "雷阵雨", "降水"})
 
 
+def _wind_level(text: str) -> int:
+    """从 "北风10级" / "西北风3-4级" 里取最大风力级数，取不到返回 0。
+
+    取区间上限：接口偶尔给 "3-4级" 这种写法，按 4 级算更稳妥——
+    出行提示宁可提前一档，也不能把 10 级阵风漏成无风。
+    """
+    if not text:
+        return 0
+    levels = [int(n) for n in re.findall(r"(\d+)\s*级", text)]
+    return max(levels) if levels else 0
+
+
 _RULES = [
     (lambda r, hit: _is_freezing_rain(r),
      "冻雨", "有冻雨或冰粒，落地成冰，非必要不驾车，步行注意路面暗冰"),
@@ -107,8 +121,12 @@ _RULES = [
      and "严寒" not in hit,
      "低温", "夜间跌破 0℃，注意保暖，谨防水管与车辆结冰"),
 
+    # 风力判定取"级数 >= 6"，不是枚举 6..9。
+    # 原实现是 any(f"{n}级" in wind for n in range(6, 10))，漏掉了 10 级及以上——
+    # 冬季寒潮常伴 10 级阵风，恰恰是最该预警的场景，旧写法判不出来。
     (lambda r, hit: "大风" in ((r.get("day_wind") or "") + (r.get("night_wind") or ""))
-     or any(f"{n}级" in (r.get("day_wind") or "") for n in range(6, 10)),
+     or any(_wind_level(w) >= 6
+            for w in (r.get("day_wind") or "", r.get("night_wind") or "")),
      "大风", "风力较大，注意高空坠物，骑行注意侧风"),
 ]
 
@@ -156,6 +174,9 @@ def build_advice(df) -> list[dict]:
         out.append({
             "date": row["forecast_date"],
             "day_text": row.get("day_text") or "-",
+            # 夜间现象必须一并带出：规则层判雨雪时看的是 day+night 合并文本，
+            # 若输出只留 day_text，会出现"命中雨雪标签、但白天显示晴"的自相矛盾。
+            "night_text": row.get("night_text") or "-",
             "high": row.get("high_temp"),
             "low": row.get("low_temp"),
             "tags": tags,

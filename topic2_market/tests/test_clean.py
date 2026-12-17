@@ -24,6 +24,7 @@ db._engine = None
 db.init_schema()
 
 import clean  # noqa: E402
+import analyze  # noqa: E402
 
 PASS, FAIL = 0, 0
 
@@ -172,6 +173,94 @@ check("历史表仍有 3 行", hist == 3, f"得到 {hist}")
 
 # 空 DataFrame 不报错
 check("空表追加返回 0", db.insert_quote_history(pd.DataFrame(), "2026-12-18 10:00:00") == 0)
+
+# ==================== 多品类聚合 ====================
+print("\n[多品类聚合]")
+
+# 造两个品类：苹果 10 元/公斤、土豆 1 元/公斤。混算会把"最低省份"判成土豆产区，
+# 那不是地域便宜，是品类不同——所以 by_prov / by_product 必须带品类维度。
+P = {"trade_date": "2026-12-16", "county": None,
+     "price_raw": "", "price_unit": "公斤", "page": 1, "province_filter": ""}
+# 快照表唯一键是 (category, trade_date, product, place)，同 place 会被去重成 1 行。
+# 因此每行换一个产地，模拟"同省不同县"的真实采集形态。
+rows = []
+for i in range(6):
+    rows.append({**P, "category": "苹果", "product": "红富士", "place": f"山东烟台市{i}县",
+                 "prov_short": "山东", "city": "烟台市", "price_kg": 10.0})
+for i in range(6):
+    rows.append({**P, "category": "土豆", "product": "荷兰15", "place": f"内蒙古呼和浩特市{i}县",
+                 "prov_short": "内蒙古", "city": "呼和浩特市", "price_kg": 1.0})
+db.upsert_quotes(pd.DataFrame(rows), "2026-12-17 11:00:00")
+st = db.query_stats()
+
+check("by_prov 带品类列", "品类" in st["by_prov"].columns,
+      f"得到列 {st['by_prov'].columns.tolist()}")
+check("by_prov 两品类各一行", len(st["by_prov"]) == 2,
+      f"得到 {st['by_prov'].to_dict('records')}")
+check("苹果省份不被土豆拉低",
+      float(st["by_prov"].query("品类=='苹果'")["均价"].iloc[0]) > 8.0,
+      f"得到 {st['by_prov'].to_dict('records')}")
+check("by_product 带品类列", "品类" in st["by_product"].columns)
+check("all_prices 带品类列", "品类" in st["all_prices"].columns)
+
+# 价格区间必须按品类分别统计：土豆全在 0-2 档，苹果全在 8-10 档
+bins = analyze.price_bins_by_category(st["all_prices"])
+check("分品类切箱有两个品类", set(bins) == {"苹果", "土豆"}, f"得到 {list(bins)}")
+apple_low = next(r for r in bins["苹果"] if r["区间"].startswith("0-2"))
+check("苹果 0-2 档不含土豆", apple_low["条数"] == 0, f"得到 {apple_low}")
+apple_8 = next(r for r in bins["苹果"] if r["区间"].startswith("10-15"))
+check("苹果落在 10-15 档（分箱左闭右开，10.0 不进 8-10）",
+      apple_8["条数"] == 6, f"得到 {apple_8}")
+potato_low = next(r for r in bins["土豆"] if r["区间"].startswith("0-2"))
+check("土豆落在 0-2 档", potato_low["条数"] == 6, f"得到 {potato_low}")
+
+check("last_fetched_at 返回真实采集时间",
+      db.last_fetched_at() == "2026-12-17 11:00:00", f"得到 {db.last_fetched_at()}")
+
+# ==================== 多品类聚合的三个修正 ====================
+print("\n[多品类聚合修正]")
+
+# 修正一：product == category 的行不是品种，是"全国口径不筛品种"时的混合报价。
+# 把它当成叫「苹果」的品种排进榜，读者会以为存在这个品种，而它的均价
+# 其实是全部品种的混合值——既不是品种均价，又把其他品种的位次挤乱。
+rows2 = [
+    {**P, "category": "苹果", "product": "苹果", "place": f"山东济南市{i}县",
+     "prov_short": "山东", "city": "济南市", "price_kg": 5.0}
+    for i in range(6)
+]
+db.upsert_quotes(pd.DataFrame(rows2), "2026-12-17 11:30:00")
+st2 = db.query_stats()
+breeds = st2["by_product"]["品种"].tolist()
+check("product==category 的行不进品种榜", "苹果" not in breeds, f"得到 {breeds}")
+check("真实品种仍在品种榜", "红富士" in breeds, f"得到 {breeds}")
+
+# 修正二：城市榜必须带品类。15 个城市同时有苹果与土豆报价，
+# 混合均价既不是苹果价也不是土豆价，却会以「潍坊 6.5 元」挤进高价城市榜。
+check("by_city 带品类列", "品类" in st2["by_city"].columns,
+      f"得到列 {st2['by_city'].columns.tolist()}")
+check("by_city 同城市两品类各一行",
+      len(st2["by_city"].query("城市=='济南市'")) == 1
+      and len(st2["by_city"].query("城市=='烟台市'")) == 1,
+      f"得到 {st2['by_city'].to_dict('records')}")
+
+# 修正三：by_cat_prov 只保留两品类都有样本的省份。
+# 旧 SQL 只写了 HAVING 条数>=3，注释却说"只保留两边都有样本"，
+# 实际返回 13 个单边省份，全靠 analyze 层 dropna 兜底。
+# 造一个两边都有（山东）与一个单边（内蒙古只有土豆）的对照：
+# 断言结果里只剩山东，内蒙古被过滤掉。
+rows3 = [
+    {**P, "category": "土豆", "product": "荷兰15", "place": f"山东潍坊市{i}县",
+     "prov_short": "山东", "city": "潍坊市", "price_kg": 1.0}
+    for i in range(6)
+]
+db.upsert_quotes(pd.DataFrame(rows3), "2026-12-17 11:45:00")
+st3 = db.query_stats()
+cps = st3["by_cat_prov"]
+check("by_cat_prov 单边省份被过滤", set(cps["省份"]) == {"山东"},
+      f"得到 {set(cps['省份'])}")
+check("by_cat_prov 保留的省份两品类齐全",
+      set(cps.query("省份=='山东'")["品类"]) == {"苹果", "土豆"},
+      f"得到 {cps.to_dict('records')}")
 
 print(f"\n===== {PASS} 通过 / {FAIL} 失败 =====")
 sys.exit(1 if FAIL else 0)

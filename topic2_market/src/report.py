@@ -28,6 +28,7 @@ def render_report(result_path: Path | None = None, out_path: Path | None = None)
     prov = d.get("by_prov", [])
     prod = d.get("by_product", [])
     city = d.get("by_city_top", [])
+    by_cat_rows = d.get("by_category", [])
     cs = d.get("combo_summary", {})
     cr = d.get("clean_report", {})
     total = d.get("db_total_rows", 0)
@@ -44,8 +45,21 @@ def render_report(result_path: Path | None = None, out_path: Path | None = None)
     # ---- 一、本次采集 ----
     w("## 一、本次采集")
     w("")
-    w(f"- 组合：**{cs.get('total_combos', 0)} 个**（苹果 31 个品种 × 全国），"
-      f"其中 **{cs.get('combos_with_data', 0)} 个有数据**")
+    # 组合按品类拆开报：库里有两个品类后，「31 个组合」只说了一半的真相——
+    # 读者会以为土豆没采过。实际是最后一次采集只跑了苹果，土豆的数据来自更早的一轮。
+    per_cat: dict[str, int] = {}
+    per_cat_data: dict[str, int] = {}
+    for c in (d.get("combos") or []):
+        cat = c.get("category") or "未标品类"
+        per_cat[cat] = per_cat.get(cat, 0) + 1
+        if c.get("got", 0) > 0:
+            per_cat_data[cat] = per_cat_data.get(cat, 0) + 1
+    if per_cat:
+        detail = "、".join(f"{k} {v} 个（{per_cat_data.get(k, 0)} 个有数据）"
+                          for k, v in per_cat.items())
+        w(f"- 组合：**{cs.get('total_combos', 0)} 个**，按品类：{detail}")
+    else:
+        w(f"- 组合：**{cs.get('total_combos', 0)} 个**")
     w(f"- 终止分布：有数据 {cs.get('combos_with_data', 0)}、"
       f"平台确认无行情 {cs.get('combos_no_data', 0)}、"
       f"配额打断 {cs.get('combos_rate_limited', 0)}、"
@@ -55,6 +69,9 @@ def render_report(result_path: Path | None = None, out_path: Path | None = None)
     w(f"- 本次入库：原始 {cr.get('raw', 0)} 条 → 有效 {cr.get('clean', 0)} 条，"
       f"「元/斤」→「元/公斤」换算 {cr.get('converted', 0)} 条")
     w("")
+    if cr.get("offline_replay"):
+        w(f"> 本次为**离线重放**（只重出图，未联网）。{cr.get('note', '')}")
+        w("")
 
     # ---- 二、与基线对比 ----
     cov = d.get("coverage") or {}
@@ -63,7 +80,7 @@ def render_report(result_path: Path | None = None, out_path: Path | None = None)
     w("覆盖数用**无阈值 distinct** 口径（`db.query_stats().coverage`）——"
       "样本阈值只影响榜单排序，不影响\"到底采到了多少个省/市/品种\"：")
     w("")
-    w("| 指标 | 基线（4 组合） | 本次（31 组合后全库） | 变化 |")
+    w("| 指标 | 基线（4 组合） | 当前全库 | 变化 |")
     w("| --- | --- | --- | --- |")
     _cmp(w, "覆盖省份", BASELINE_PROV, cov.get("省份"))
     _cmp(w, "覆盖城市", BASELINE_CITY, cov.get("城市"))
@@ -71,71 +88,105 @@ def render_report(result_path: Path | None = None, out_path: Path | None = None)
     _cmp(w, "库内报价总数（去重后）", BASELINE_ROWS_DB, total)
     w("")
     w("**品种维度从无到有**：基线只有全国口径一种采法（product 列只有「苹果」一个值），"
-      "本次展开 31 个品种后有了 26 个具体品种，品种间均价差（见第四节）是新增的结论维度。")
+      "展开品种后有了多个具体品种，品种间均价差（见第四节）是新增的结论维度。")
     w("")
+    # 库里各品类的存量：报告后面的省份/品种/城市榜读的是**全库**，不是本次采集。
+    # 只跑一个品类时（如 --categories 土豆），不写清这点会让读者以为另一类没了。
+    if by_cat_rows:
+        stock = "、".join(f"{r['品类']} {r['条数']} 条（{r['省份数']} 省 / {r['品种数']} 品种）"
+                          for r in by_cat_rows)
+        w(f"**全库存量按品类**：{stock}。下面各榜读的是全库，不是本次采集的子集。")
+        w("")
 
     # ---- 三、省份均价 ----
     w("## 三、省份均价")
     w("")
-    w(f"仅统计样本≥{config.PROV_MIN_N} 条的省份，共 **{len(prov)} 个**。")
+    w(f"仅统计样本≥{config.PROV_MIN_N} 条的省份，**按品类分开**。")
     w("")
-    w("| 省份 | 条数 | 均价（元/公斤） | 最低 | 最高 |")
-    w("| --- | --- | --- | --- | --- |")
-    for r in prov:
-        w(f"| {r['省份']} | {r['条数']} | {r['均价']} | {r['最低']} | {r['最高']} |")
+    w("为什么不合并：库里同时有苹果与土豆，苹果均价 6 元/公斤、土豆 1 元/公斤。"
+      "混在一张榜里，「最低省份」永远是土豆主产区——那不是地域便宜，是品类不同。")
     w("")
-    if prov:
-        hi, lo = prov[0], prov[-1]
+    for cat, group in _by_cat(prov):
+        w(f"### {cat}（{len(group)} 个省份）")
+        w("")
+        w("| 省份 | 条数 | 均价（元/公斤） | 最低 | 最高 |")
+        w("| --- | --- | --- | --- | --- |")
+        for r in group:
+            w(f"| {r['省份']} | {r['条数']} | {r['均价']} | {r['最低']} | {r['最高']} |")
+        w("")
+        hi, lo = group[0], group[-1]
         ratio = round(hi["均价"] / lo["均价"], 2) if lo["均价"] else None
         w(f"**地域差异**：最高 {hi['省份']} {hi['均价']} 元/公斤（{hi['条数']} 条），"
-          f"最低 {lo['省份']} {lo['均价']} 元/公斤（{lo['条数']} 条），"
-          f"价差 **{ratio} 倍**。")
+          f"最低 {lo['省份']} {lo['均价']} 元/公斤（{lo['条数']} 条），价差 **{ratio} 倍**。")
         w("")
-        w("西部产区（新疆、云南、四川、甘肃）报价高于东部主产区（山东、河南、山西、河北、辽宁）。"
-          "[存疑] 该差异更可能来自**品种结构**而非纯地域溢价——西部以维纳斯黄金、瑞雪等"
-          "高价新品种为主，东部以红富士、嘎啦等大宗品种为主，两者价格本就有差。"
-          "要剥离品种影响，需做「同品种跨省份」对比，而本次未按省份组合采集，样本不足以支撑。")
+    if prov:
+        w("**关于「西部贵、东部便宜」：本批数据不支持这个结论。**")
+        w("")
+        w("省份榜的高低次序是真实的，但它混合了两种东西：产地的地域溢价，与"
+          "**该省主要产出什么品种**。要剥离品种影响，必须做「同品种跨省份」对比——"
+          "即同一个品种分别在多个省采集，再看省间价差。")
+        w("")
+        w("本批采集**不是**这么做的：绝大多数行来自「全国」口径（筛选省=全国，"
+          "报价来自全国各地），只有少数省份有真正的分省采集。所以这里无法回答"
+          "「同是红富士，新疆比山东贵多少」。品种榜的高低次序（秦脆、奶油富士贵，"
+          "美八、鲁丽便宜）已经说明了这一点：省际价差有相当一部分是品种结构造成的。")
         w("")
 
     # ---- 四、品种均价 ----
     w("## 四、品种均价")
     w("")
-    w(f"仅统计样本≥{config.PRODUCT_MIN_N} 条的品种，共 **{len(prod)} 个**。")
+    w(f"仅统计样本≥{config.PRODUCT_MIN_N} 条的品种，同样按品类分开。")
     w("")
-    w("| 品种 | 条数 | 均价 | 最低 | 最高 |")
-    w("| --- | --- | --- | --- | --- |")
-    for r in prod:
-        w(f"| {r['品种']} | {r['条数']} | {r['均价']} | {r['最低']} | {r['最高']} |")
-    w("")
+    for cat, group in _by_cat(prod):
+        w(f"### {cat}（{len(group)} 个品种）")
+        w("")
+        w("| 品种 | 条数 | 均价 | 最低 | 最高 |")
+        w("| --- | --- | --- | --- | --- |")
+        for r in group:
+            w(f"| {r['品种']} | {r['条数']} | {r['均价']} | {r['最低']} | {r['最高']} |")
+        w("")
+        w(f"最高 **{group[0]['品种']}** {group[0]['均价']} 元/公斤，"
+          f"最低 **{group[-1]['品种']}** {group[-1]['均价']} 元/公斤。")
+        w("")
     if prod:
-        w(f"最高 **{prod[0]['品种']}** {prod[0]['均价']} 元/公斤，"
-          f"最低 **{prod[-1]['品种']}** {prod[-1]['均价']} 元/公斤。")
-        w("新品种（秦脆、奶油富士、瑞雪、维纳斯黄金）报价显著高于大宗品种（美八、鲁丽、红星、寒富），"
-          "与省份榜的高低次序是同一件事的两面。")
+        w("苹果的新品种（秦脆、奶油富士、瑞雪、维纳斯黄金）报价显著高于大宗品种"
+          "（美八、鲁丽、红星、寒富），与省份榜的高低次序是同一件事的两面。")
         w("")
 
     # ---- 五、TOP 城市 ----
     w("## 五、高价城市 TOP")
     w("")
     if city:
-        w(f"共 **{len(city)}** 个城市（样本≥2 条），按均价降序。")
-        w("")
-        w("| 省份 | 城市 | 条数 | 均价 |")
-        w("| --- | --- | --- | --- |")
-        for r in city:
-            w(f"| {r['省份']} | {r['城市']} | {r['条数']} | {r['均价']} |")
+        # city 带品类列（2026-12-17）：15 个城市同时有苹果与土豆的报价，
+        # 混合均价既不是苹果价也不是土豆价。与省份榜同口径，按品类分块。
+        for cat, group in _by_cat(city):
+            w(f"### {cat}（{len(group)} 个城市）")
+            w("")
+            w("| 省份 | 城市 | 条数 | 均价 |")
+            w("| --- | --- | --- | --- |")
+            for r in group:
+                w(f"| {r['省份']} | {r['城市']} | {r['条数']} | {r['均价']} |")
+            w("")
+    else:
+        w("（城市样本不足，本次未生成）")
         w("")
 
     # ---- 六、价格区间 ----
     w("## 六、价格区间分布")
     w("")
-    bins = d.get("price_bins") or []
+    bins = d.get("price_bins") or {}
+    if isinstance(bins, list):
+        # 兼容旧 result.json：升级前是单个 list，没有品类维度
+        bins = {"全部": bins}
     if bins:
-        w("| 区间（元/公斤） | 条数 | 占比 |")
-        w("| --- | --- | --- |")
-        for r in bins:
-            w(f"| {r['区间']} | {r['条数']} | {r['占比']}% |")
-        w("")
+        for cat, rows in bins.items():
+            w(f"### {cat}")
+            w("")
+            w("| 区间（元/公斤） | 条数 | 占比 |")
+            w("| --- | --- | --- |")
+            for r in rows:
+                w(f"| {r['区间']} | {r['条数']} | {r['占比']}% |")
+            w("")
     else:
         w("（result.json 未含 price_bins 字段，用 `python main.py --offline` 重跑一次即可补上）")
         w("")
@@ -186,6 +237,19 @@ def render_report(result_path: Path | None = None, out_path: Path | None = None)
 
     out_path.write_text("\n".join(lines), encoding="utf-8")
     return out_path
+
+
+def _by_cat(rows: list[dict]):
+    """按品类分组，保持 dict 列表原有的品类内排序。
+
+    by_prov / by_product 在 SQL 里是 ORDER BY 品类, 均价 DESC，
+    所以组内顺序已经是"贵→便宜"，这里只做切分，不重新排序。
+    没有「品类」字段的旧 result.json 退化成单个 None 组，报告仍能生成。
+    """
+    groups: dict[str, list[dict]] = {}
+    for r in rows:
+        groups.setdefault(r.get("品类") or "全部", []).append(r)
+    return list(groups.items())
 
 
 def _cmp(w, label: str, base, new) -> None:

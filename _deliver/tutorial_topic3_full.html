@@ -393,7 +393,7 @@ coalesce=True            # 错过多次只补一次，不连发</code></pre>
 
 <h1>第 8 步：完整跑一遍，读懂 result.json</h1>
 
-<p><strong>目标</strong>：把四步串成完整流程，读懂结果文件——报告需要的数据全部在 <code>result.json</code> 里，不需要再读数据库。</p>
+<p><strong>目标</strong>：把七步串成完整流程，读懂结果文件——报告需要的数据全部在 <code>result.json</code> 里，不需要再读数据库。</p>
 
 <p><strong>完整命令（按顺序执行）</strong>：</p>
 
@@ -415,8 +415,10 @@ dir ..\data</code></pre>
 
 <table><thead><tr><th>字段</th><th>来自哪一步</th><th>含义 / 怎么用</th></tr></thead><tbody>
 <tr><td><code>generated_at</code></td><td>写结果前</td><td>生成时间。陈旧判断靠它</td></tr>
-<tr><td><code>clean_report</code></td><td>清洗</td><td>raw 120 → 剔越界 1、去重 17、全新 73、二手 29、热度两口径 11/91、clean 102。报告「数据质量」一节直接引用</td></tr>
+<tr><td><code>clean_report</code></td><td>清洗</td><td>raw 62 → 剔越界 0、去重 0、白牌无品牌 13、型号抽不到 16、全新 62、热度两口径 3/59、clean 62。报告「数据质量」一节直接引用</td></tr>
 <tr><td><code>by_brand</code> / <code>by_condition</code> / <code>by_ram</code></td><td>聚合</td><td>品牌/成色/内存三张图的原始数据，报告配图直接引用</td></tr>
+<tr><td><code>by_model</code> / <code>series_spread</code></td><td>聚合</td><td><strong>型号均价表</strong>（品牌/系列/型号/在售数/均价/最低/最高）与<strong>同系列价差表</strong>（在售数/型号数/价差/最低/最高）。「哪款值得买」的两条核心证据</td></tr>
+<tr><td><code>by_keyword</code></td><td>聚合</td><td>两关键词的价格结构对比。第二关键词没抓到时只有一行，<code>keyword_bar</code> 相应降级为空串</td></tr>
 <tr><td><code>value_top</code></td><td>聚合</td><td>性价比 TOP12 明细：每 GB 硬盘 + 每 GB 内存的价格</td></tr>
 <tr><td><code>price_trend</code></td><td>聚合</td><td>按采集日的价格走势。只有 1 个采集日时返回 1 行，走势图降级为空串</td></tr>
 <tr><td><code>offline_ready</code> / <code>offline</code></td><td>出图后检查</td><td>图表能否在无网机器打开。false = 会白屏，先修再交付</td></tr>
@@ -426,19 +428,20 @@ dir ..\data</code></pre>
 
 <p><strong>验证一次完整运行是好的</strong>，看三样东西，缺一不可：</p>
 
-<pre><code># 1) 控制台：四步是否都过、有无 [警告]、登录态检查是否通过
-# 2) result.json：offline_ready 必须是 true
-# 3) output/：5 张图 HTML + assets/echarts.min.js 是否都在
+<pre><code># 1) 控制台：七步是否都过、有无 [警告]、登录态检查是否通过
+# 2) result.json：offline_ready 必须是 true、by_model 行数 > 0、series_spread 行数 > 0
+# 3) output/：8 张图 HTML + assets/echarts.min.js 是否都在
 # 断网状态下再开一遍图——能正常渲染、无空白，才算通过</code></pre>
 
 <p><strong>从 result.json 到报告</strong>：报告需要的所有数字都在 result.json 里，不需要再读数据库。</p>
 
 <ul>
-<li>数据量段：<code>clean_report</code> 的 raw / clean / 去重 / 越界计数</li>
+<li>数据量段：<code>clean_report</code> 的 raw / clean / 去重 / 越界计数 / no_model（型号覆盖率分母）</li>
 <li>比价段：<code>by_condition</code>（全新 vs 二手均价与差价）、<code>by_brand</code>（品牌均价与款数）</li>
+<li>型号段：<code>by_model</code> 报价（哪款最贵/最便宜）、<code>series_spread</code> 报价（同系列内价差幅度）——「同系列里哪款值得买」的直接答案</li>
 <li>配置段：<code>by_ram</code>（内存档位分布）、<code>value_top</code>（性价比 TOP12）</li>
 <li>走势段：<code>price_trend</code> 数组，能画趋势就引走势图，只有 1 个采集日时说明原因</li>
-<li>配图：<code>charts</code> 的 5 张 HTML 截图或直接嵌入</li>
+<li>配图：<code>charts</code> 的 8 张 HTML 截图或直接嵌入</li>
 </ul>
 
 <p>项目 <code>_deliver/</code> 目录里的 gen_report.py / gen_ppt.py 就是这么干的：读 result.json → 填模板 → 出 docx / pptx。<strong>采集、分析、汇报三层各自独立，靠 result.json 这个文件交接。</strong></p>
@@ -459,14 +462,16 @@ dir ..\data</code></pre>
 <li><strong>验证登录态判据</strong>：在内置浏览器打开 <code>www.jd.com</code>，F12 控制台跑 <code>document.body.innerText.includes('我的订单')</code>——true 说明登录态在。再打开搜「笔记本电脑」的搜索页，数一数 <code>document.querySelectorAll('div[data-sku]').length</code> 是不是 60。</li>
 <li><strong>体会长词优先</strong>：把 <code>_BRAND_LOOKUP</code> 的排序删掉，跑 <code>tests/test_clean.py</code>——「机械革命」被「机械」抢先命中、品牌断言失败。改回来恢复绿。</li>
 <li><strong>看一眼长尾</strong>：打开 <code>output/price_comment_scatter.html</code>，把 y 轴 type 从 log 改成 value（改 analyze.py 重出图即可，不用重新抓）——亲眼看到 90% 的点挤成一条线，你就明白为什么必须对数轴。用 <code>main.py --offline</code> 重出图，别重新抓数据。</li>
-<li><strong>完整跑一遍</strong>：上面第八节的命令按顺序执行，确认 offline_ready=true。再打开 result.json，回答三个问题——clean_report 里 drop_dup_sku 是几？by_condition 里全新/二手均价各是多少、差几倍？value_top 第 1 名是谁？答得出来说明这篇读懂了。</li>
+<li><strong>体会型号抽取的判定顺序</strong>：把 <code>extract_model()</code> 里的 <code>_MODEL_BEFORE_SERIES</code> 那条分支删掉，跑 <code>tests/test_clean.py</code>——「联想Y9000P拯救者历史低价」这种型号写在系列词之前的断言会失败。改回来，测试恢复绿。</li>
+<li><strong>体会容量排除</strong>：把 <code>_PURE_CAP</code> 那条 <code>continue</code> 删掉，跑 <code>tests/test_clean.py</code>——「联想小新16G内存 轻薄本」会抽出 <code>16G</code> 当型号。改回来恢复绿。</li>
+<li><strong>完整跑一遍</strong>：上面第八节的命令按顺序执行，确认 offline_ready=true。再打开 result.json，回答三个问题——clean_report 里 no_model 是几（型号覆盖率分母）？by_model 里均价最高的型号是谁？series_spread 里价差最大的系列差多少？答得出来说明这篇读懂了。</li>
 </ol></div>
 <p><strong>课题三结束。范式与课题一、二相同（抓→洗→存→画→说），差异（登录态浏览器、扛改版选择器、自由文本字段归一、对数轴）全在这一篇。</strong></p>
 </div>
 
 
 <div class="footer">
-<p>项目路径：D:\crawler-course\topic3_jd　|　Python 3.12.12　|　63 条测试全过　|　jd_item 102 行 + jd_price_history 102 行<br>
+<p>项目路径：D:\crawler-course\topic3_jd　|　Python 3.12.12　|　77 条测试全过　|　jd_item 62 行 + jd_price_history 188 行　|　型号覆盖率 46/62 = 74%<br>
 文档约定：GEB 分形文档（L1 CLAUDE.md → L2 topic CLAUDE.md → L3 文件头注释），每次改动同步更新。</p>
 </div>
 

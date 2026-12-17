@@ -62,6 +62,13 @@ Python 3.12 + requests + BeautifulSoup4 + pandas + SQLAlchemy + pyecharts + APSc
 ```bash
 # 课题一
 cd topic1_weather/src && ../../.venv/Scripts/python.exe main.py
+# 课题一离线重跑（从 forecast_daily 读回，不联网）
+cd topic1_weather/src && ../../.venv/Scripts/python.exe main.py --offline
+# 课题一报告（读 result.json 写 output/report.md，不联网）
+cd topic1_weather/src && ../../.venv/Scripts/python.exe report.py
+# 课题一演示数据（回填跨天预报供漂移图演示；--purge 清除）
+cd topic1_weather/src && ../../.venv/Scripts/python.exe seed_drift_demo.py --days 2
+cd topic1_weather/src && ../../.venv/Scripts/python.exe seed_drift_demo.py --purge
 # 课题一定时调度 / 只跑一次
 cd topic1_weather/src && ../../.venv/Scripts/python.exe scheduler.py
 cd topic1_weather/src && ../../.venv/Scripts/python.exe scheduler.py --once
@@ -83,7 +90,13 @@ cd topic3_jd/src && ../../.venv/Scripts/python.exe main.py --offline
 
 # 测试（纯 assert，无 pytest 依赖）
 cd topic1_weather && ../.venv/Scripts/python.exe tests/test_advice.py
+cd topic1_weather && ../.venv/Scripts/python.exe tests/test_alarm.py
 cd topic1_weather && ../.venv/Scripts/python.exe tests/test_drift.py
+cd topic1_weather && ../.venv/Scripts/python.exe tests/test_db.py
+cd topic1_weather && ../.venv/Scripts/python.exe tests/test_fetcher.py
+cd topic1_weather && ../.venv/Scripts/python.exe tests/test_seed.py
+cd topic1_weather && ../.venv/Scripts/python.exe tests/test_offline.py
+cd topic1_weather && ../.venv/Scripts/python.exe tests/test_report.py
 cd topic2_market && ../.venv/Scripts/python.exe tests/test_clean.py
 ```
 
@@ -91,20 +104,32 @@ cd topic2_market && ../.venv/Scripts/python.exe tests/test_clean.py
 
 | 课题 | 可用端点 | 已失效端点 | 限速 |
 | --- | --- | --- | --- |
-| 一 天气 | `weather.cma.cn/api/weather/view`、`/api/now/{station}` | `www.nmc.cn/rest/weather`、`weather.com.cn/data/cityinfo` | 3 秒 |
+| 一 天气 | `weather.cma.cn/api/weather/view`、`/api/now/{station}`（含 `alarm` 官方预警数组） | `www.nmc.cn/rest/weather`、`weather.com.cn/data/cityinfo` | 3 秒 |
 | 二 农产品 | `cnhnb.com/hangqing/cdlist-<品类>-<品种>-<省>-0-0-<页>/`，**每组合前 5 页，第 6 页登录墙** | `p2.html`（301） | 10 秒 + 每轮 9 请求 |
-| 三 京东 | 搜索页 `div[data-sku]`，**必须登录态** | `li.gl-item`（旧版） | 8 秒 |
+| 三 京东 | 搜索页 `div[data-sku]`，**必须登录态**；翻页靠点分页控件，URL `page` 参数不驱动 SPA | `li.gl-item`（旧版） | 8 秒 |
+
+**课题一的官方预警必须用起来**：`/api/now/{station}` 返回的 `alarm` 数组是气象台已发布的
+预警（实测抓到过「暴雪蓝色」「道路结冰黄色」）。只存不用等于白抓——规则层自己算的是
+"按阈值该注意什么"，官方预警是"已经发布了什么"，两者并列才有说服力。
+两者可能打架（实测 12-17 官方发暴雪、7 天预报里却一条降水都没有），
+此时 `alarms.conflict=true`，报告置顶提示以官方为准，不静默丢弃。
 
 ## 课题二的采样策略：组合展开而非翻更多页
 
 惠农网对**每个筛选组合**单独给 5 页免费额度，第 6 页起是登录墙。因此扩大样本的正确做法
-是遍历「品种 × 省份」组合，不是想办法翻第 6 页：
+是遍历「品类 × 品种 × 省份」组合，不是想办法翻第 6 页：
 
 - URL 第 2 段是**品种 ID**，第 3 段是省份 ID：`cdlist-2001636-1035-0-15-0-1/` = 苹果/红富士/山东
-- 苹果有 31 个品种，31 品种 × 全国 = 31 个组合，每个组合最多 75 条，样本量远超单一口径
+- 默认展开 **632 个组合**：苹果 31 品种 × 8 省份 = 248，土豆 48 品种 × 8 省份 = 384
 - 登录态**不能**突破第 6 页（实测：内置浏览器已登录，第 6 页照样弹墙），所以不必为采集去取 Cookie
 - 503 是滑动窗口配额：约 10 个请求/窗口，冷却 600 秒恢复。采集必须按轮次跑，
   被打断的组合记断点续抓，不从头重来
+- **多品类后聚合必须带品类分组**：苹果 6 元/公斤、土豆 1 元/公斤，混算会把"最低省份"
+  判成土豆产区。`by_prov`/`by_product`/`by_city`/`price_bins` 全部按品类分开，
+  单品类图只画样本最多的那个；`by_cat_prov` 只保留**两品类都有样本**的省份（单边省份画不出对比）
+- **`product == category` 的行不是品种**：那是「全国口径不筛品种」时抓到的报价，卖家没标品种，
+  页面 `product` 显示的就是品类名。把它当成叫「苹果」的品种排进品种榜，它的均价其实是
+  全部品种的混合值，既不是品种均价，又把其他品种的位次挤乱。聚合时 `WHERE product <> category`
 
 ## 快照与历史（三课题统一范式）
 
@@ -124,10 +149,15 @@ cd topic2_market && ../.venv/Scripts/python.exe tests/test_clean.py
 历史需求一律用新增的追加表满足。
 
 历史表的三条共性设计：
-- 主键含 `fetched_date`（精确到日），同一天内多次采集只留最后一次。
-  日粒度分析不需要区分同日抖动，而精确到秒会让"隔天变化"的信号被同日噪声淹没
+- 主键含 `fetched_date`。**课题一是采集时次（`YYYY-MM-DD HH:MM`），课题二三是采集日**。
+  这个差异是实测倒逼出来的：课题一每天 07:00 与 19:00 各采一次，若 `fetched_date` 只到日，
+  两次采集共用主键、后一次 UPDATE 掉前一次——实测把 12-17 02:52 那次采集整个覆盖了，
+  漂移分析永远凑不齐两个版本。课题二三是长周期行情（周级变化），日粒度足够，
+  且日内重复采集本来就是噪声，不需要区分
 - 原始秒级时间另存 `fetched_at` 列，需要时仍可回溯
-- 只有 1 个采集日时，走势图返回空串并在 `result.json` 里写明原因。
+- **两个门槛分开判**（课题一）：`fetch_days`（采集**日**数）决定够不够做漂移分析——
+  同一天内多次采集是日内抖动，不是"隔天改口"；`fetch_slots`（采集**时次**数）只决定图上有几条线。
+  只有 1 个采集日时，走势图返回空串并在 `result.json` 里写明原因。
   **这是正常状态，不是错误**——首次部署、刚清库都会看到它
 
 ## 交付物共性约定
@@ -136,12 +166,17 @@ cd topic2_market && ../.venv/Scripts/python.exe tests/test_clean.py
   新增图表必须走 `common.chart_export.render_offline`，不要直接 `chart.render()`
 - 原始数据落 `data/`，图表与 `result.json` 落 `output/`
 - 每个课题的 L2 记录「实测发现的数据陷阱」，不要只写功能
-- **离线重跑能力**：三课题都支持。
-  - 课题一：`main.py` 每次联网；只重出图就直接调 `analyze` 层
+- **离线重跑能力**：三课题都支持，`--offline` 语义一致。
+  - 课题一：`main.py --offline` 从 `forecast_daily` 读回已采集预报重出图；
+    不写库、不伪造采集统计，`result.json` 标 `offline_replay=true` 与继承来源
   - 课题二：`main.py --offline` 从 `market_quote` 读回已采集数据重出图
   - 课题三：`main.py --offline` 读 `data/raw.jsonl`
 
   不要为改一张图去重新抓一遍数据源（会被限速，也浪费对方资源）。
+- **报告层**：课题一、课题二都有 `report.py`，只读 `result.json` 写 `output/report.md`，
+  不重算任何数字——每个数字都要能指回 `result.json` 的字段。缺字段时留空，不编造。
+  课题一的报告把**官方预警置顶**：气象台已发布的东西比自算评分更权威；
+  预警与预报口径打架时（`alarms.conflict=true`）显式提示以官方为准
 - **调度**：三课题都有 `scheduler.py`，`--once` 立即跑一次。
   注意 `--once` 会**真实联网采集**，不是空跑；只想验证调度链路就用桩替换 `run_once`。
 - **日志**：三个课题统一走 `logging`，同时输出终端与各自 `logs/<topic>.log`
@@ -149,8 +184,14 @@ cd topic2_market && ../.venv/Scripts/python.exe tests/test_clean.py
   文件名固定、由 handler 按天滚动成 `<base>.2026-12-17`，**不是每天新建一个日期名文件**。
   业务层一律 `logging.getLogger(__name__)`，不直接 `print`；逐页/逐条明细用 `debug`，
   阶段与结论用 `info`
+- **演示数据必须可识别**：课题一的 `seed_drift_demo.py` 回填跨天预报时，每行都写
+  `source='demo'`，与真实采集的 `'live'` 在库里区分，`--purge` 一键清回。
+  课程设计只有两三天，跨天漂移图默认永远出不来——但**演示数据不能冒充真实采集**，
+  报告与答辩里用到就必须声明
 - **测试**：三课题都有 `tests/test_*.py`，纯 assert 脚本、无 pytest 依赖，用临时库隔离不碰生产数据。
-  课题一 52 条（规则 29 + 漂移 23），课题二 38 条（清洗 + 历史表），课题三 63 条（清洗 + 历史表）。
+  课题一 231 条（规则 37 + 预警 43 + 漂移 40 + 存储 19 + 采集 12 + 种子 19 + 离线 23 + 报告 38），
+  课题二 54 条（清洗 + 历史表 + 多品类聚合），
+  课题三 95 条（清洗 + 型号抽取 + CPU 归一 + 跨关键词归属 + 历史表当天作用域）。
   改清洗规则、聚合口径或历史表写入后必须重跑对应课题的测试
 
 ## 分层约定（三个课题一致）

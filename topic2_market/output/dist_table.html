@@ -5,7 +5,9 @@
   body { font-family: system-ui, -apple-system, "PingFang SC", sans-serif;
          margin: 28px; color: #1f2329; background: #fff; }
   h1 { font-size: 20px; margin: 0 0 6px; }
-  .sub { color: #646a73; font-size: 13px; margin-bottom: 18px; }
+  h2 { font-size: 16px; margin: 26px 0 4px; }
+  .count { font-size: 12px; font-weight: 400; color: #646a73; margin-left: 8px; }
+  .sub { color: #646a73; font-size: 13px; margin-bottom: 10px; }
   table { border-collapse: collapse; width: 520px; font-size: 14px; }
   th, td { border: 1px solid #dee0e3; padding: 8px 12px; text-align: left; }
   th { background: #f5f6f7; font-weight: 600; }
@@ -14,7 +16,10 @@
   .note { margin-top: 14px; font-size: 12px; color: #646a73; }
 </style></head><body>
 <h1>价格区间分布表</h1>
-<div class="sub">共 440 条报价，单位统一为元/公斤；浅蓝底为条数最多的一档（2-4 元/公斤，占 28.0%）</div>
+<div class="sub">单位统一为元/公斤；每个品类单独统计，占比的分母是该品类自己的条数</div>
+
+<h2>苹果<span class="count">共 440 条</span></h2>
+<div class="sub">浅蓝底为条数最多的一档（2-4 元/公斤，占 28.0%）</div>
 <table>
   <thead><tr><th>价格区间</th><th style="text-align:right">条数</th>
   <th style="text-align:right">占比</th></tr></thead>
@@ -26,6 +31,24 @@
 <tr><td>8-10 元/公斤</td><td class='num'>67</td><td class='num'>15.2%</td></tr>
 <tr><td>10-15 元/公斤</td><td class='num'>88</td><td class='num'>20.0%</td></tr>
 <tr><td>15-20 元/公斤</td><td class='num'>4</td><td class='num'>0.9%</td></tr>
+<tr><td>20-30 元/公斤</td><td class='num'>0</td><td class='num'>0.0%</td></tr>
+<tr><td>30-50 元/公斤</td><td class='num'>0</td><td class='num'>0.0%</td></tr>
+<tr><td>50+ 元/公斤</td><td class='num'>0</td><td class='num'>0.0%</td></tr>
+  </tbody>
+</table>
+<h2>土豆<span class="count">共 37 条</span></h2>
+<div class="sub">浅蓝底为条数最多的一档（0-2 元/公斤，占 100.0%）</div>
+<table>
+  <thead><tr><th>价格区间</th><th style="text-align:right">条数</th>
+  <th style="text-align:right">占比</th></tr></thead>
+  <tbody>
+<tr class='peak'><td>0-2 元/公斤</td><td class='num'>37</td><td class='num'>100.0%</td></tr>
+<tr><td>2-4 元/公斤</td><td class='num'>0</td><td class='num'>0.0%</td></tr>
+<tr><td>4-6 元/公斤</td><td class='num'>0</td><td class='num'>0.0%</td></tr>
+<tr><td>6-8 元/公斤</td><td class='num'>0</td><td class='num'>0.0%</td></tr>
+<tr><td>8-10 元/公斤</td><td class='num'>0</td><td class='num'>0.0%</td></tr>
+<tr><td>10-15 元/公斤</td><td class='num'>0</td><td class='num'>0.0%</td></tr>
+<tr><td>15-20 元/公斤</td><td class='num'>0</td><td class='num'>0.0%</td></tr>
 <tr><td>20-30 元/公斤</td><td class='num'>0</td><td class='num'>0.0%</td></tr>
 <tr><td>30-50 元/公斤</td><td class='num'>0</td><td class='num'>0.0%</td></tr>
 <tr><td>50+ 元/公斤</td><td class='num'>0</td><td class='num'>0.0%</td></tr>

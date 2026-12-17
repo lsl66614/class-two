@@ -16,6 +16,8 @@ __pycache__/
 .jdprofile*/
 .playwright-cli/
 .probe/
+# ego 浏览器的采集产物与脚本运行目录：raw-*.jsonl 含平台实时价格，属运行产物
+.jd-ego/
 
 # ---- 数据与产物 ----
 # 数据库是本地运行产物，不是源码；换机器重建即可（数据源可重抓）
@@ -31,8 +33,10 @@ topic3_jd/data/*.jsonl
 topic2_market/data/*.jsonl
 
 # 数据库与原始数据的带时间戳备份
+# 两种命名都要覆盖：raw.backup-<ts>.jsonl（点在前面）与 market.db.bak-<ts>（手工改名时常见）
 *.backup-*.jsonl
 *.backup-*.db
+*.bak-*
 
 # ---- 日志 ----
 logs/

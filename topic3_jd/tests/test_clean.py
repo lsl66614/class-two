@@ -107,6 +107,49 @@ check("店铺名含二手判二手", clean.parse_condition("联想 Y9000P", "XX�
 check("全新判全新", clean.parse_condition("联想 Y9000P 全新未拆", "联想官方旗舰店") == "全新")
 check("None 不报错", clean.parse_condition(None, None) == "全新")
 
+# ==================== 型号抽取 ====================
+print("\n[型号抽取]")
+
+check("型号在系列之后",
+      clean.extract_model("联想拯救者Y9000P i7-14650HX 16G 1T", "联想", "拯救者") == "Y9000P",
+      f"得到 {clean.extract_model('联想拯救者Y9000P i7-14650HX 16G 1T', '联想', '拯救者')}")
+check("型号在系列之前",
+      clean.extract_model("联想Y9000P拯救者 游戏本", "联想", "拯救者") == "Y9000P",
+      f"得到 {clean.extract_model('联想Y9000P拯救者 游戏本', '联想', '拯救者')}")
+check("小写尾字母归一为大写",
+      clean.extract_model("联想Y9000p拯救者历史低价", "联想", "拯救者") == "Y9000P",
+      f"得到 {clean.extract_model('联想Y9000p拯救者历史低价', '联想', '拯救者')}")
+check("ThinkBook16+ 保留加号",
+      clean.extract_model("联想ThinkBook16+全能本", "联想", "ThinkBook") == "16+",
+      f"得到 {clean.extract_model('联想ThinkBook16+全能本', '联想', 'ThinkBook')}")
+check("小新Pro16 取 Pro16",
+      clean.extract_model("联想小新Pro16 轻薄本", "联想", "小新") == "Pro16",
+      f"得到 {clean.extract_model('联想小新Pro16 轻薄本', '联想', '小新')}")
+check("系列后单个数字是尺寸不猜",
+      clean.extract_model("联想小新16 2026 AI超能本", "联想", "小新") is None,
+      f"得到 {clean.extract_model('联想小新16 2026 AI超能本', '联想', '小新')}")
+check("单个数字跟版本词时算型号",
+      clean.extract_model("华硕天选5 Pro i9-14900HX", "华硕", "天选") == "5Pro",
+      f"得到 {clean.extract_model('华硕天选5 Pro i9-14900HX', '华硕', '天选')}")
+check("16G 是容量不是型号",
+      clean.extract_model("联想小新16G内存 轻薄本", "联想", "小新") is None,
+      f"得到 {clean.extract_model('联想小新16G内存 轻薄本', '联想', '小新')}")
+check("16英寸 是尺寸不是型号",
+      clean.extract_model("联想拯救者 16英寸 游戏本", "联想", "拯救者") is None,
+      f"得到 {clean.extract_model('联想拯救者 16英寸 游戏本', '联想', '拯救者')}")
+check("苹果取机型名",
+      clean.extract_model("MacBook Air M5 512G 天蓝色", "苹果", "MacBook") == "MacBookAir",
+      f"得到 {clean.extract_model('MacBook Air M5 512G 天蓝色', '苹果', 'MacBook')}")
+check("苹果 Neo 也算型号",
+      clean.extract_model("Apple/苹果电脑 13英寸 MacBook Neo A18 Pro", "苹果", "MacBook") == "MacBookNeo",
+      f"得到 {clean.extract_model('Apple/苹果电脑 13英寸 MacBook Neo A18 Pro', '苹果', 'MacBook')}")
+check("无系列返回 None",
+      clean.extract_model("联想 16G 512G 商务本", "联想", None) is None)
+check("None 标题不报错", clean.extract_model(None, "联想", "拯救者") is None)
+check("NaN 品牌不报错",
+      clean.extract_model("拯救者Y9000P", float("nan"), "拯救者") == "Y9000P",
+      f"得到 {clean.extract_model('拯救者Y9000P', float('nan'), '拯救者')}")
+
 # ==================== 规格抽取 ====================
 print("\n[规格抽取]")
 
@@ -134,6 +177,26 @@ check("抽不到时四项全 None",
 check("None 不报错",
       clean.extract_spec(None) == {"cpu": None, "ram_gb": None,
                                    "ssd_gb": None, "screen_in": None})
+
+# ---- CPU 归一：同一颗 CPU 的多种写法必须落到同一个值 ----
+# 实测踩过：46 个 CPU 条目里只有 35 个是真的，11 个是大小写/空格拆出来的重复。
+check("CPU 大写前缀归一为小写 i",
+      clean.extract_spec("拯救者 I7-14650HX 16G")["cpu"] == "i7-14650HX",
+      f"得到 {clean.extract_spec('拯救者 I7-14650HX 16G')['cpu']}")
+check("CPU 尾字母小写归一为大写",
+      clean.extract_spec("拯救者 i7-13620h 16G")["cpu"] == "i7-13620H",
+      f"得到 {clean.extract_spec('拯救者 i7-13620h 16G')['cpu']}")
+check("Ultra 带空格与不带空格归一",
+      clean.extract_spec("Y7000P Ultra7 251HX 16G")["cpu"]
+      == clean.extract_spec("Y7000P Ultra 7 251HX 16G")["cpu"]
+      == "Ultra 7 251HX",
+      f"得到 {clean.extract_spec('Y7000P Ultra7 251HX 16G')['cpu']}")
+check("AMD 大写 R 保持大写",
+      clean.extract_spec("天选 r9-8945hx 16G")["cpu"] == "R9-8945HX",
+      f"得到 {clean.extract_spec('天选 r9-8945hx 16G')['cpu']}")
+check("M 系列保持 M3 Pro",
+      clean.extract_spec("MacBook Pro M3 Pro 18G")["cpu"] == "M3 Pro",
+      f"得到 {clean.extract_spec('MacBook Pro M3 Pro 18G')['cpu']}")
 
 # ==================== 价格解析 ====================
 print("\n[价格解析]")
@@ -238,5 +301,117 @@ nohist = pd.DataFrame([{"sku": None, "title": "无 sku 商品", "price": 5000.0,
 check("无 sku 不进历史表", db.insert_price_history(nohist, "2026-12-18 10:00:00") == 0)
 check("空表追加返回 0", db.insert_price_history(pd.DataFrame(), "2026-12-18 10:00:00") == 0)
 
+# ==================== 跨关键词归属 ====================
+# 同一商品会同时出现在「笔记本电脑」与「游戏本」两个搜索结果里（实测 73/279 条）。
+# jd_item.keyword 是单值列，只能留一个；若不单独记关系，by_keyword 会把游戏本少算。
+# 这组用例锁死三件事：关系表写入、跨关键词行不被误删、by_keyword 按关系表口径。
+print("\n[跨关键词归属]")
+
+
+def _kwdf(sku, kw, price, **extra):
+    row = {"sku": sku, "keyword": kw, "title": f"联想拯救者 {sku}", "price": price,
+           "shop": "联想官方旗舰店", "condition": "全新", "heat": 10000,
+           "heat_kind": "销量", "brand": "联想", "series": "拯救者",
+           "cpu": None, "ram_gb": None, "ssd_gb": None, "screen_in": None,
+           "href": None, "page": 1}
+    row.update(extra)
+    return row
+
+
+# 两个关键词都搜到同一个 sku 9001；另一个 9002 只在游戏本出现
+raw_two_kw = [
+    _kwdf("9001", "笔记本电脑", 8999.0),
+    _kwdf("9001", "游戏本", 8999.0),
+    _kwdf("9002", "游戏本", 12999.0),
+]
+df_two, rep_two = clean.clean(raw_two_kw)
+pairs = rep_two["sku_keyword_pairs"]
+check("去重前抽出 3 组 (sku, keyword)",
+      len(pairs) == 3, f"得到 {len(pairs)}：{pairs}")
+check("去重后只剩 2 行", len(df_two) == 2, f"得到 {len(df_two)}")
+check("9001 同时挂在两个关键词下",
+      sum(1 for p in pairs if p["sku"] == "9001") == 2,
+      f"得到 {[p for p in pairs if p['sku'] == '9001']}")
+
+db.upsert_items(df_two, "2026-12-19 10:00:00", pairs)
+with sqlite3.connect(_tmp) as c:
+    n_item = c.execute("SELECT COUNT(*) FROM jd_item").fetchone()[0]
+    links = dict(c.execute(
+        "SELECT keyword, COUNT(*) FROM jd_item_keyword GROUP BY keyword").fetchall())
+    has_9001 = c.execute("SELECT COUNT(*) FROM jd_item WHERE sku='9001'").fetchone()[0]
+check("两条商品都在库里", n_item == 2, f"得到 {n_item}")
+check("9001 未被当成陈旧行删掉", has_9001 == 1, f"得到 {has_9001}")
+check("游戏本关系 2 条、笔记本电脑 1 条",
+      links == {"游戏本": 2, "笔记本电脑": 1}, f"得到 {links}")
+
+# 下一轮只抓游戏本，9001 的单值 keyword 列仍是「笔记本电脑」。
+# 若按单值列清理，9001 会被误删——这正是修复前的实测 bug（279 条写进 278 条）。
+db.upsert_items(pd.DataFrame([_kwdf("9001", "游戏本", 8799.0)]),
+                "2026-12-20 10:00:00",
+                [{"sku": "9001", "keyword": "游戏本"}])
+with sqlite3.connect(_tmp) as c:
+    has_9001 = c.execute("SELECT COUNT(*) FROM jd_item WHERE sku='9001'").fetchone()[0]
+    n_item = c.execute("SELECT COUNT(*) FROM jd_item").fetchone()[0]
+check("单关键词重跑后 9001 仍在（不被单值 keyword 误删）", has_9001 == 1)
+check("9002 本轮没抓到，按快照语义被清掉", n_item == 1, f"得到 {n_item}")
+
+# by_keyword 按关系表口径：9001 同时在两个关键词下各计一次。
+# by_keyword 有 HAVING 在售数>=3 的门槛（单条样本的均价是噪声），所以先补足样本。
+db.upsert_items(
+    pd.DataFrame([_kwdf("9001", "游戏本", 8799.0), _kwdf("9003", "游戏本", 9999.0),
+                  _kwdf("9004", "游戏本", 10999.0), _kwdf("9005", "笔记本电脑", 5999.0),
+                  _kwdf("9006", "笔记本电脑", 6999.0)]),
+    "2026-12-21 10:00:00",
+    [{"sku": "9001", "keyword": "游戏本"},
+     {"sku": "9003", "keyword": "游戏本"},
+     {"sku": "9004", "keyword": "游戏本"},
+     {"sku": "9005", "keyword": "笔记本电脑"},
+     {"sku": "9006", "keyword": "笔记本电脑"},
+     {"sku": "9001", "keyword": "笔记本电脑"}])
+by_kw = db.query_stats()["by_keyword"]
+rows_kw = dict(zip(by_kw["关键词"], by_kw["在售数"]))
+check("by_keyword 按关系表统计，不是按单值列",
+      rows_kw.get("游戏本") == 3 and rows_kw.get("笔记本电脑") == 3,
+      f"得到 {rows_kw}")
+
+# 快照重写必须刷新全部规格列。
+# 实测踩过：改清洗规则（CPU 归一）后重跑，cpu 列没变——ON CONFLICT 的 SET 列表漏了
+# cpu/ram_gb/ssd_gb/screen_in，旧值原地保留，by_cpu 仍是拆分前的 46 条。
+db.upsert_items(pd.DataFrame([_kwdf("9007", "游戏本", 8999.0, cpu="I7-14650HX")]),
+                "2026-12-22 10:00:00", [{"sku": "9007", "keyword": "游戏本"}])
+with sqlite3.connect(_tmp) as c:
+    first = c.execute("SELECT cpu FROM jd_item WHERE sku='9007'").fetchone()[0]
+db.upsert_items(pd.DataFrame([_kwdf("9007", "游戏本", 8999.0, cpu="i7-14650HX")]),
+                "2026-12-23 10:00:00", [{"sku": "9007", "keyword": "游戏本"}])
+with sqlite3.connect(_tmp) as c:
+    second = c.execute("SELECT cpu FROM jd_item WHERE sku='9007'").fetchone()[0]
+check("重跑时 cpu 列被刷新，不是保留旧值",
+      first == "I7-14650HX" and second == "i7-14650HX",
+      f"得到 {first} → {second}")
+
+# ==================== 历史表当天作用域 ====================
+# 同一天重跑时，被快照清理掉的 sku 不能在当天历史里留下幽灵行，
+# 否则 price_trend 当天的在售数会大于快照行数（实测踩过 373 vs 279）。
+print("\n[历史表当天作用域]")
+# 先铺两轮同一天的历史，模拟「当天早些时候采过、本轮只采到一部分」
+db.insert_price_history(
+    pd.DataFrame([_kwdf("9003", "游戏本", 9999.0), _kwdf("9004", "游戏本", 10999.0)]),
+    "2026-12-22 09:00:00")
+with sqlite3.connect(_tmp) as c:
+    before_hist = c.execute(
+        "SELECT COUNT(*) FROM jd_price_history WHERE fetched_date='2026-12-22'"
+    ).fetchone()[0]
+check("同一天较早的采集行存在", before_hist == 2, f"得到 {before_hist}")
+
+# 同一天内重跑，只抓 9001；9003/9004 应当从当天历史里消失
+db.insert_price_history(pd.DataFrame([_kwdf("9001", "游戏本", 8599.0)]), "2026-12-22 18:00:00")
+with sqlite3.connect(_tmp) as c:
+    day_skus = [r[0] for r in c.execute(
+        "SELECT sku FROM jd_price_history WHERE fetched_date='2026-12-22'")]
+check("当天历史只剩本轮抓到的 sku", day_skus == ["9001"], f"得到 {day_skus}")
+    # 跨日不受影响：前一采集日的行必须保留
+other_days = c.execute(
+    "SELECT COUNT(DISTINCT fetched_date) FROM jd_price_history").fetchone()[0]
+check("其他采集日的历史未被误删", other_days >= 3, f"得到 {other_days} 个采集日")
 print(f"\n===== {PASS} 通过 / {FAIL} 失败 =====")
 sys.exit(1 if FAIL else 0)

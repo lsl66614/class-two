@@ -2,12 +2,14 @@
 
 > L2 | Parent: ../CLAUDE.md
 
-抓惠农网行情列表页的苹果报价，把「元/斤」统一成「元/公斤」，拆出省/市/县三级产地，
-入库后按省份、城市、品种做聚合，出六张图与一份 `report.md` 说明地域价格差异。
+抓惠农网行情列表页的农产品报价（**苹果 + 土豆**两个品类），把「元/斤」统一成「元/公斤」，
+拆出省/市/县三级产地，入库后按品类、省份、城市、品种做聚合，出九张图与一份 `report.md`。
+跨品类对比是本课题的第二层结论：同为产地，苹果与土豆的价差结构完全不同。
 
 ## 成员
 
-- `src/config.py`: 配置中枢。URL 模板、品类/品种/省份 ID 表、DSN、限速、价格阈值、
+- `src/config.py`: 配置中枢。URL 模板、品类/品种/省份 ID 表（`CATEGORIES` 苹果 2001636 / 土豆 2001521，
+  `BREEDS` 苹果 31 个品种 / 土豆 48 个品种）、DSN、限速、价格阈值、
   聚合样本下限（`PROV_MIN_N`/`PRODUCT_MIN_N`）、登录墙判定
 - `src/fetcher.py`: 采集层。`fetch_page()` / `crawl()`（支持 `start_page` 断点续抓），
   解析 `li.market-list-item` 的四个 span；请求预算 `reset_budget()` / `budget_left()`；
@@ -16,22 +18,32 @@
 - `src/clean.py`: 清洗层。价格解析、斤→公斤换算、产地拆省市区、异常值剔除
 - `src/db.py`: 存储层。两张表：`market_quote`（最新快照，唯一键 `(category, trade_date, product, place)` 幂等覆盖，
   含 `breed_filter` 列）、`market_quote_history`（每次采集的报价，主键含 `fetched_date`，只追加）。
-  `query_stats()` 返回 `coverage`（无阈值 distinct 覆盖数，供报告对比基线）
+  `query_stats()` 返回 `by_prov`/`by_product`/`by_city`（**均带 `品类` 列**）、`by_category`、`by_cat_prov`、
+  `coverage`（无阈值 distinct 覆盖数，供报告对比基线）、`price_trend`；
+  `last_fetched_at()` 给出库里最新真实采集时间（离线重放标注来源用）。
+  两处过滤是硬约束：`by_product` 排除 `product = category` 的行（那是没标品种的混合报价，
+  不是品种）；`by_cat_prov` 只留两品类都有样本的省份（单边省份画不出对比）
 - `src/analyze.py`: 可视化层。省份均价柱状、价格箱线、高价城市 TOP15、品种均价柱状、
-  价格区间表与饼图、采集日均价走势（读历史表，单日降级）
+  价格区间表与饼图、采集日均价走势（读历史表，单日降级）、品类均价柱、品类 × 省份对比。
+  单品类图（prov_bar/price_box/product_bar）只画样本最多的那个品类，
+  `_dominant_category()` 负责挑选——混画会让土豆那几根柱子被压成贴地的线
 - `src/logger.py`: 日志适配层。`setup(component)` 同时输出终端与 `logs/market.log`
   （按天切分，保留 30 天）。handler 装配在 `common/log_setup.py`
-- `src/main.py`: 编排入口。`expand_combos()` 展开「品种 × 省份」组合；`run_once()` 按请求预算
-  分轮次采集（每轮打满 `REQUEST_BUDGET` 就冷却 `RATE_LIMIT_BACKOFF` 秒再开下一轮），
-  被打断的组合**记断点续抓**；`--offline` 从 `market_quote` 读回数据重出图，
-  采集口径（clean_report/combos/rounds）继承上次真实采集，不伪造；唯一装配日志的地方
+- `src/main.py`: 编排入口。`expand_combos()` 展开「品类 × 品种 × 省份」组合（默认 632 个：
+  苹果 31×8 + 土豆 48×8）；`run_once()` 按请求预算分轮次采集（每轮打满 `REQUEST_BUDGET`
+  就冷却 `RATE_LIMIT_BACKOFF` 秒再开下一轮），被打断的组合**记断点续抓**；
+  `--offline` 从 `market_quote` 读回数据重出图，采集口径（clean_report/combos/rounds）
+  继承上次真实采集，不伪造；唯一装配日志的地方
 - `src/scheduler.py`: 调度层。cron（默认每日 10:00）或 interval 二选一，`--once` 立即跑一次
 - `src/report.py`: 报告层。读 `result.json` 生成 `output/report.md`，每个数字能指回 JSON 字段，
-  不重新计算。对比基线用 coverage 无阈值口径，不用过滤后的榜单 len
+  不重新计算。省份/品种/价格区间三节都按品类分块。对比基线用 coverage 无阈值口径，
+  不用过滤后的榜单 len
 - `data/market.db`: SQLite 库
 - `logs/`: 按天切分的日志文件
-- `tests/test_clean.py`: 清洗层与存储层回归测试，38 条断言（用临时库，不碰生产数据）
-- `output/`: 六张 HTML 图（prov_bar/price_box/city_top/product_bar/dist_table/dist_pie）+ `price_trend.html`（单日降级为空串）+ `report.md` + `result.json` + `assets/echarts.min.js`
+- `tests/test_clean.py`: 清洗层、存储层与多品类聚合的回归测试，54 条断言（用临时库，不碰生产数据）
+- `output/`: 九张 HTML 图（prov_bar/price_box/city_top/product_bar/dist_table/dist_pie/
+  category_bar/cat_prov_bar）+ `price_trend.html`（单日降级为空串）+ `report.md` + `result.json`
+  + `assets/echarts.min.js`
 
 ## result.json 关键字段
 
@@ -43,7 +55,8 @@
 | `combo_summary` | 本轮组合的停止原因分布 | `combos_rate_limited` 高说明配额吃紧 |
 | `combos` | 每个组合的 `got`/`declared`/`stop_reason` | `stop_reason=no_data` 表示平台声明总数就是 0（本次 6 个），不是抓取失败 |
 | `coverage` | 全库无阈值 distinct 覆盖数（省份/城市/品种） | 与 `report.md` 基线对比用这一口径，不用榜单 len |
-| `price_bins` | 价格区间分布（分布表与饼图共用） | 占比合计 100%，改桶边界只改 `analyze.price_bins` |
+| `price_bins` | **按品类分块**的价格区间分布（分布表与饼图共用） | 每块的占比合计 100%，改桶边界只改 `analyze.price_bins` |
+| `by_category` / `by_cat_prov` | 品类均价、品类 × 省份均价 | `by_cat_prov` 只含两品类都有样本的省份 |
 | `db_total_rows` | `market_quote` 总行数 | 与 `baseline` 245 行对比 |
 | `charts` | 各图路径 | 空串说明该图数据不足被跳过 |
 
@@ -76,9 +89,15 @@
   「一次窗口内打几个」+「冷却多久」。`REQUEST_BUDGET = 9` 是主动留余量的自限，
   `RATE_LIMIT_BACKOFF = 600` 是实测的恢复时长。命中后**整轮停下**不重试——
   旧实现 `sleep(45)` 后 `raise_for_status` 触发 tenacity 再试 3 次，每次都撞 503，把封禁拖得更长
-- **组合展开是扩大样本的合法手段**：每个「品种 × 省份」组合有独立的 5 页额度与独立声明总数。
-  31 品种 × 全国 = 31 个组合，样本量远超单一口径的 5 页 = 75 条。
-  这不是绕过限制——第 6 页的登录墙对每个组合照样存在
+- **组合展开是扩大样本的合法手段**：每个「品类 × 品种 × 省份」组合有独立的 5 页额度与独立声明总数。
+  默认展开 632 个组合（苹果 31 品种 × 8 省份 = 248，土豆 48 品种 × 8 省份 = 384），
+  样本量远超单一口径的 5 页 = 75 条。这不是绕过限制——第 6 页的登录墙对每个组合照样存在
+- **品类 ID 必须实测**：`101034` 曾是「砂糖橘」的误标，实际是苹果品种「秦脆」的 ID，
+  用它请求 `cdlist-101034-...` 直接 302 到 `/404/`。砂糖橘的真实 slug `/hangqing/shatangju/`
+  已下线。**新增品类时先 curl 一次筛选 href，看返回的是不是行情页**，不要凭印象填 ID
+- **品类必须贯穿聚合**：库里两个品类后，`by_prov` 若不带 `category` 分组，
+  「最低省份」永远是土豆主产区（实测旧查询给出「内蒙古 0.99 元/公斤」，而内蒙古库里只有土豆）。
+  这不是地域差异，是品类差异。`by_prov`/`by_product`/`price_bins` 全部按品类分开
 - **单位**：页面是「元/斤」，需 ×2 换算「元/公斤」。`JIN_TO_KG = 2.0`
 - **产地串无分隔**：「云南昭通市」是省名+市名连写，贪婪正则会把整串当省名。
   必须拿 `config.PROVINCES` 做前缀匹配，不能用正则猜
@@ -89,13 +108,15 @@
 ## 运行
 
 ```bash
-cd src && ../../.venv/Scripts/python.exe main.py                    # 默认：31 品种 × 8 省份
+cd src && ../../.venv/Scripts/python.exe main.py                    # 默认：632 组合（苹果 248 + 土豆 384）
+cd src && ../../.venv/Scripts/python.exe main.py --categories 苹果   # 只跑苹果（248 组合）
 cd src && ../../.venv/Scripts/python.exe main.py --dry-run          # 只打印组合清单，不联网
-cd src && ../../.venv/Scripts/python.exe main.py --provinces 全国    # 只跑全国口径（31 组合）
+cd src && ../../.venv/Scripts/python.exe main.py --categories 苹果 --provinces 全国   # 只跑全国口径
 cd src && ../../.venv/Scripts/python.exe main.py --breeds 红富士,嘎啦 --provinces 全国,山东 --pages 2
 ```
 
-参数：`--provinces` / `--breeds` 逗号分隔；`--pages` 每组合页数上限（默认 5）；
+参数：`--categories` 逗号分隔的品类名（默认全部：苹果,土豆）；`--provinces` / `--breeds`
+逗号分隔（`--breeds` 仅在单品类时生效）；`--pages` 每组合页数上限（默认 5）；
 `--budget` 每轮请求预算（默认 9）；`--cooldown` 预算用尽后的冷却秒数（默认 600）；
 `--offline` 不联网，从库里读回已采集数据重出图（改图、调参时用它，不要为一张图重新消耗配额）。
 

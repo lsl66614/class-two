@@ -134,16 +134,23 @@ def fill_summary(doc, tables, summary):
         cell.vertical_alignment = WD_ALIGN_VERTICAL.TOP
         merged.append(cell)
 
-    # 先算需要几页，再均分。模板给了 4 张表，三份总结在 1700~1950 字之间。
-    #
     # 单页容量实测 825 字（前 5 段 = 825 字仍是 1 页，第 6 段到 991 字就翻页）。
-    # 这个数字比按行数算出来的 1200 字低得多，原因是每个段落末尾不满一行也占一整行，
-    # 13 段就要浪费近 40% 的行。所以容量必须按真实段落结构测，不能用连续长文本测。
-    # PER_PAGE 取 800，留 25 字余量——按 1150 取会让表格自己溢出，
-    # 程序以为 2 页、实际渲染成 4 页，页数失控。
-    PER_PAGE = 800
+    # 这个数字比按行数算出来的 1200 字低得多，原因是每个段落末尾不满一行也占一整行。
+    # 所以容量必须按真实段落结构测，不能用连续长文本测。
+    #
+    # 但只按字数控制还不够：同样的字数，段数越多、每段越短，浪费的行越多。
+    # 850 字分成 3 段短的会溢出，825 字分成 5 段长的反而装得下。
+    # 因此加第二个约束：一页最多 5 段。两个条件任一触发就翻页。
+    #
+    # 三份总结 1784~1952 字、12~14 段，按这两个约束都切成 3 页，
+    # 每页 554~772 字、3~5 段，离两个上限都有余量。
+    PER_PAGE = 780
+    PER_PAGE_PARAS = 5
     total = sum(len(p) for p in summary)
-    n_pages = min(len(merged), max(1, -(-total // PER_PAGE)))
+    # 两个约束都要满足：字数和段数。取两者的最大值，否则按字数算出 2 页、
+    # 段数却需要 3 页，第 3 页的内容会被硬塞进第 2 张表、把表撑破。
+    n_pages = max(-(-total // PER_PAGE), -(-len(summary) // PER_PAGE_PARAS))
+    n_pages = min(len(merged), max(1, n_pages))
 
     # 翻页条件用「这一页装不下了」，不是「到了平均值」。
     # 用平均值会把装得下的内容也推走：1335 字分 2 页，均分 668 字，
@@ -160,7 +167,8 @@ def fill_summary(doc, tables, summary):
             i += 1
         i += 1
         glen = sum(len(g) for g in group)
-        if cur and len(pages) < n_pages - 1 and cur_len + glen > PER_PAGE:
+        over = (cur_len + glen > PER_PAGE) or (len(cur) + len(group) > PER_PAGE_PARAS)
+        if cur and len(pages) < n_pages - 1 and over:
             pages.append(cur)
             cur, cur_len = [], 0
         cur.extend(group)

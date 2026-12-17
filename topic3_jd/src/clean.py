@@ -1,6 +1,7 @@
 """
 [INPUT]: 依赖 config 的价格阈值与关键词列表；依赖 pandas
-[OUTPUT]: 导出 clean(rows) 返回 (清洗后 DataFrame, 清洗报告)
+[OUTPUT]: 导出 clean(rows) 返回 (清洗后 DataFrame, 清洗报告)。报告里的 sku_keyword_pairs
+          是去重**之前**抽出的全部 (sku, keyword) 组合，供 db 写关系表——去重后只剩一个关键词
 [POS]: topic3_jd 的清洗层。京东标题是营销话术堆砌，本层负责抽出品牌与型号、识别规格、去重
 [PROTOCOL]: 更新本头后同步检查 topic3_jd/CLAUDE.md
 """
@@ -199,10 +200,27 @@ def extract_series(title: str | None, brand: str | None) -> str | None:
 # 为什么必须限定在系列词之后：标题前面常带促销词（"2024新款""官方旗舰"），
 # 全串搜字母数字会抓到"2024""16G"这类噪声，型号就废了。
 _MODEL_AFTER_SERIES = re.compile(
-    r"(?:%s)\s*([A-Za-z]{0,6}\s?\d{1,4}[A-Za-z]{0,3})" % "|".join(
+    r"(?:%s)\s*([A-Za-z]{0,6}\s?\d{1,4}[A-Za-z]{0,3}\+?)" % "|".join(
         re.escape(s) for s in _SERIES))
-# 苹果这类没有"系列词+数字"结构的，型号就是机型名本身
-_MODEL_APPLE = re.compile(r"(MacBook\s?(?:Air|Pro))(?:\s?(\d{2}))?", re.I)
+# 型号写在系列词**前面**的写法也常见：「联想Y9000P拯救者」「R7000拯救者 历史低价」。
+# 促销词不会长成"字母+4位数字"，所以前置匹配不需要额外的噪声过滤。
+_MODEL_BEFORE_SERIES = re.compile(
+    r"([A-Za-z]{1,6}\s?\d{2,4}[A-Za-z]{0,3}\+?)\s*(?:%s)" % "|".join(
+        re.escape(s) for s in _SERIES))
+# 候选后面紧跟"英寸/寸"时，这个数字是屏幕尺寸而不是型号（拯救者16英寸）。
+_SCREEN_SUFFIX = re.compile(r"^\s*(?:英寸|寸)")
+# 候选后面紧跟容量单位时，这个数字是内存/硬盘（小新16G）。
+_CAP_SUFFIX = re.compile(r"^\s?(?:G|T)B?", re.I)
+# 型号末尾的小写字母统一成大写：标题里 Y9000p 与 Y9000P 是同一款，
+# 不归一就会在聚合里拆成两个型号。
+_TAIL_LOWER = re.compile(r"(?<=\d)([a-z])$")
+# 纯数字容量写法（小新16G / 16T）：正则会把单位吞进候选，这里认出来剔掉。
+_PURE_CAP = re.compile(r"^\d{1,4}[GT]$", re.I)
+# 数字后面跟版本词（天选5 Pro / 暗影精灵9 Plus）：版本词是型号的一部分。
+_VERSION_WORD = re.compile(r"^\s?(Pro|Plus|Max|Air|Ultra|SE|S)\b", re.I)
+# 苹果这类没有"系列词+数字"结构的，型号就是机型名本身。
+# Neo 是 2026 年在售的第三条产品线（MacBook Neo），只写 Air|Pro 会漏。
+_MODEL_APPLE = re.compile(r"(MacBook\s?(?:Air|Pro|Neo))(?:\s?(\d{2}))?", re.I)
 
 
 def extract_model(title: str | None, brand: str | None,
@@ -236,14 +254,55 @@ def extract_model(title: str | None, brand: str | None,
     if not series:
         return None
 
-    m = _MODEL_AFTER_SERIES.search(title)
-    if not m:
+    # 型号可能写在系列词之后（Y9000P 拯救者 / 拯救者 Y9000P）或之前（联想Y9000P拯救者），
+    # 两种都要试；先试"之后"因为那是最常见的排版。
+    for pattern in (_MODEL_AFTER_SERIES, _MODEL_BEFORE_SERIES):
+        m = pattern.search(title)
+        if not m:
+            continue
+        cand = re.sub(r"\s+", "", m.group(1))
+        tail = title[m.end():]
+        # 16G / 1T 这类是容量，不是型号
+        if _PURE_CAP.match(cand):
+            continue
+        # 后面紧跟"英寸/寸"的是屏幕尺寸，紧跟 G/T 的是容量——都不是型号
+        if _SCREEN_SUFFIX.match(tail) or _CAP_SUFFIX.match(tail):
+            continue
+        ver = _VERSION_WORD.match(tail)
+        if cand.isdigit() and len(cand) < 3:
+            # 单个数字：只有后面跟着版本词时才是型号（天选5 Pro、暗影精灵9 Plus）。
+            # 否则多半是屏幕尺寸（小新16）——那种情况宁可不抽，也不猜错。
+            if not ver:
+                continue
+        # 版本词属于型号（天选5 Pro 不是天选5）
+        if ver:
+            cand += ver.group(1)
+        return _TAIL_LOWER.sub(lambda x: x.group(1).upper(), cand)
+    return None
+
+
+def _norm_cpu(cpu: str | None) -> str | None:
+    """CPU 型号归一：统一大小写、去掉 Ultra 系列里的空格。
+
+    标题里的写法不统一。实测同一颗 i7-14650HX 出现三种写法（i7-/I7-/i7-…h），
+    Ultra 7 251HX 与 Ultra7 251HX 并存。不归一会在 by_cpu 里把一颗 CPU 拆成 2~3 行：
+    条目数从 35 涨到 46，每行的样本数与均价全部失真。
+
+    规范形式按厂商官方写法：Intel 小写 i（i7-14650HX）、AMD 大写 R（R9-8945HX）、
+    Apple 大写 M（M3）、Intel Ultra 带空格（Ultra 7 251HX）。
+    """
+    if not cpu:
         return None
-    cand = re.sub(r"\s+", "", m.group(1))
-    # 纯数字且位数过少（如 "16"）多半是容量/尺寸，不是型号
-    if cand.isdigit() and len(cand) < 3:
-        return None
-    return cand
+    s = re.sub(r"\s+", "", cpu).upper()
+    m = re.match(r"ULTRA(\d)(\d{3}[A-Z]{0,2})$", s)
+    if m:
+        return f"Ultra {m.group(1)} {m.group(2)}"
+    m = re.match(r"(M[1-4])(PRO|MAX|ULTRA)$", s)
+    if m:
+        return f"{m.group(1)} {m.group(2).title()}"
+    if re.match(r"I\d", s):
+        return s[0].lower() + s[1:]
+    return s
 
 
 def extract_spec(title: str | None) -> dict:
@@ -273,11 +332,27 @@ def extract_spec(title: str | None) -> dict:
             ssd_gb = gb
 
     return {
-        "cpu": cpu.group(1) if cpu else None,
+        "cpu": _norm_cpu(cpu.group(1)) if cpu else None,
         "ram_gb": ram_gb,
         "ssd_gb": ssd_gb,
         "screen_in": float(screen.group(1)) if screen else None,
     }
+
+
+def _extract_keyword_pairs(df: pd.DataFrame) -> list[dict]:
+    """去重前抽出 (sku, keyword) 的全部组合，交给 db 写进 jd_item_keyword。
+
+    必须在 drop_duplicates 之前调用：去重按 sku 只留一行，另一个关键词下的那条记录
+    会被丢掉。那条记录的价格与标题通常相同（实测 73 条重叠 sku 零价差），
+    唯一的信息增量就是"它也在另一个关键词的搜索结果里"——而这个信息
+    正是 by_keyword 的样本口径，丢了就会少算。
+    """
+    if df.empty or "sku" not in df.columns or "keyword" not in df.columns:
+        return []
+    pairs = (df[["sku", "keyword"]].dropna()
+             .assign(sku=lambda d: d["sku"].astype(str))
+             .drop_duplicates(subset=["sku", "keyword"]))
+    return [{"sku": r.sku, "keyword": r.keyword} for r in pairs.itertuples(index=False)]
 
 
 def clean(rows: list[dict]) -> tuple[pd.DataFrame, dict]:
@@ -304,7 +379,11 @@ def clean(rows: list[dict]) -> tuple[pd.DataFrame, dict]:
     report["drop_out_of_range"] = int(mask.sum())
     df = df[~mask].copy()
 
-    # 3) 去重：优先按 sku，无 sku 时按标题
+    # 3) 去重：优先按 sku，无 sku 时按标题。
+    # 但去重前必须先把 sku↔关键词 的对应关系抽出来：同一商品会同时出现在两个搜索结果里
+    # （实测 73/279 条），去重只能留一行，若连关键词归属也一起丢掉，
+    # db 的 by_keyword 就会把游戏本少算 74 条——这是聚合口径失真，不是重复数据。
+    report["sku_keyword_pairs"] = _extract_keyword_pairs(df)
     before = len(df)
     if "sku" in df.columns:
         df["_key"] = df["sku"].fillna("").astype(str)

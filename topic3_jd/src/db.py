@@ -1,15 +1,18 @@
 """
 [INPUT]: 依赖 config.DSN；依赖 sqlalchemy
-[OUTPUT]: 导出 init_schema()、upsert_items(df) 返回写入行数、insert_price_history(df) 返回追加行数、
+[OUTPUT]: 导出 init_schema()、upsert_items(df, fetched_at, keyword_pairs=None) 返回写入行数、
+          insert_price_history(df) 返回追加行数、
           query_stats() 返回分析用聚合（含按采集日的价格走势）
 [POS]: topic3_jd 的存储层。jd_item 存"当前值"（唯一键 sku 幂等覆盖），
        jd_price_history 存"每次采集的价格"（主键含 fetched_date，只追加）。
+       jd_item_keyword 存 sku↔关键词的多对多关系——同一商品会同时出现在多个搜索结果里，
+       单值列表达不了，用它做 by_keyword 的聚合口径。
        要回答"这款降价了吗"，必须读历史表——快照表回答不了
 [PROTOCOL]: 更新本头后同步检查 topic3_jd/CLAUDE.md
 """
 
 import pandas as pd
-from sqlalchemy import create_engine, text
+from sqlalchemy import bindparam, create_engine, text
 
 import config
 
@@ -75,11 +78,28 @@ CREATE TABLE IF NOT EXISTS jd_price_history (
 )
 """
 
+# sku ↔ 关键词 的多对多关系。
+# 为什么必须单独一张表：同一个商品会同时出现在「笔记本电脑」与「游戏本」两个搜索结果里
+# （实测 73/279 条重叠）。jd_item.keyword 是单值列，去重时只能保留首次命中的关键词，
+# 结果是 73 个游戏本商品被记成笔记本电脑，by_keyword 里游戏本少算 74 条。
+# 单值列表达不了「一个商品属于两个搜索结果」，这是数据模型问题，不是采集问题。
+# 主键 (sku, keyword) 保证同一组合只存一行；每次采集按 keyword 全量替换，不累计历史。
+DDL_ITEM_KEYWORD = """
+CREATE TABLE IF NOT EXISTS jd_item_keyword (
+    sku         TEXT NOT NULL,
+    keyword     TEXT NOT NULL,
+    fetched_at  TEXT NOT NULL,
+    PRIMARY KEY (sku, keyword)
+)
+"""
+
 IDX = [
     "CREATE INDEX IF NOT EXISTS idx_jd_kw ON jd_item(keyword)",
     "CREATE INDEX IF NOT EXISTS idx_jd_brand ON jd_item(brand)",
     # 走势图按采集日聚合，没索引会全表扫
     "CREATE INDEX IF NOT EXISTS idx_jph_date ON jd_price_history(fetched_date)",
+    # by_keyword 按关键词分组连表，keyword 侧要索引
+    "CREATE INDEX IF NOT EXISTS idx_jik_kw ON jd_item_keyword(keyword)",
 ]
 
 # 兼容迁移：老库没有 model 列（2026-12-17 升级「品牌与型号」之前只有 brand/series）。
@@ -115,12 +135,13 @@ def init_schema() -> None:
         conn.execute(text(DDL))
         conn.execute(text(DDL_FALLBACK))
         conn.execute(text(DDL_PRICE_HISTORY))
+        conn.execute(text(DDL_ITEM_KEYWORD))
         _migrate(conn)
         for s in IDX:
             conn.execute(text(s))
 
 
-def upsert_items(df: pd.DataFrame, fetched_at: str) -> int:
+def upsert_items(df: pd.DataFrame, fetched_at: str, keyword_pairs=None) -> int:
     """写入本轮快照，并清掉本轮没再出现的旧行。
 
     清理的必要性：jd_item 的语义是「当前在售快照」，不是「历史累计」。
@@ -129,9 +150,10 @@ def upsert_items(df: pd.DataFrame, fetched_at: str) -> int:
     聚合与出图把它们当同一时刻的数据算，均价与品牌排名都会失真。
     （实测踩过：181 行里 96 行是上一轮的陈旧值。）
 
-    作用域按 keyword：一次运行覆盖 config.KEYWORDS 里的全部关键词，
-    因此只删「本轮抓过的关键词」下没再出现的行。多关键词分批采集时，
-    不会误删另一个关键词上一轮的成果。
+    keyword_pairs 是清洗层在去重前抽出的 (sku, keyword) 全组合。必须传它：
+    df 已经按 sku 去过重，同一个商品的第二个关键词归属不在 df 里。
+    不传就退化为「按 df 里的单值 keyword 建关系」，跨关键词商品的归属会丢。
+
     历史表的追加语义不受影响——那里就是要留每一次采集。
     """
     if df.empty:
@@ -155,6 +177,9 @@ def upsert_items(df: pd.DataFrame, fetched_at: str) -> int:
                 condition=excluded.condition,
                 brand=excluded.brand, series=excluded.series,
                 model=excluded.model,
+                cpu=excluded.cpu, ram_gb=excluded.ram_gb,
+                ssd_gb=excluded.ssd_gb, screen_in=excluded.screen_in,
+                keyword=excluded.keyword,
                 page=excluded.page, fetched_at=excluded.fetched_at
         """)
         recs = with_sku.to_dict("records")
@@ -172,7 +197,13 @@ def upsert_items(df: pd.DataFrame, fetched_at: str) -> int:
                 r["href"] = None
         with get_engine().begin() as conn:
             conn.execute(sql, recs)
-            _purge_stale(conn, with_sku, "jd_item", "sku")
+            # 关键词关系先写入再清理：清理判据是「这个 sku 还有没有关键词归属」，
+            # 不是「它的单值 keyword 列在不在本轮列表里」。后者会把跨关键词的商品误删——
+            # 实测 73 条同时出现在两个搜索结果的商品，被记成先命中的关键词后，
+            # 后一个关键词的清理会把它当陈旧行删掉。
+            # 优先用 keyword_pairs（去重前的全组合），缺省才退回 df 里的单值 keyword。
+            _replace_keyword_links(conn, with_sku, fetched_at, keyword_pairs)
+            _purge_orphans(conn)
         n += len(recs)
 
     if not without.empty:
@@ -194,6 +225,62 @@ def upsert_items(df: pd.DataFrame, fetched_at: str) -> int:
             _purge_stale(conn, without, "jd_item_nosku", "title")
         n += len(recs2)
     return n
+
+
+def _replace_keyword_links(conn, fresh: pd.DataFrame, fetched_at: str, pairs=None) -> int:
+    """按关键词全量替换 sku↔关键词 关系，返回写入行数。
+
+    为什么是「全量替换」而不是「追加」：这张表回答的是「本轮每个关键词搜到了哪些商品」。
+    京东每页排序会变，上一轮的归属不一定还成立；追加会让关键词的样本量只增不减，
+    与 jd_item 的「当前快照」语义打架。因此按本轮抓过的关键词先删后插。
+
+    为什么必须按 (sku, keyword) 存而不是给 jd_item 加列：
+    同一商品会同时出现在「笔记本电脑」与「游戏本」下（实测 73/279 条）。
+    单值列只能留一个，by_keyword 的样本量必然少算。
+
+    pairs 是去重前的全组合；fresh 已按 sku 去过重，只用它会丢掉第二个关键词归属。
+    """
+    if pairs:
+        df_pairs = pd.DataFrame(pairs)
+    elif not fresh.empty and "keyword" in fresh.columns:
+        df_pairs = fresh[["sku", "keyword"]].dropna()
+    else:
+        return 0
+    if df_pairs.empty:
+        return 0
+
+    df_pairs = (df_pairs.assign(sku=lambda d: d["sku"].astype(str))
+                .drop_duplicates(subset=["sku", "keyword"]))
+    keywords = [k for k in df_pairs["keyword"].dropna().unique().tolist()]
+    if not keywords:
+        return 0
+    # 先清掉本轮抓过的这些关键词的旧关系，再整体写入
+    conn.execute(text("DELETE FROM jd_item_keyword WHERE keyword IN :kws").bindparams(
+        bindparam("kws", expanding=True)), {"kws": keywords})
+
+    recs = [{"sku": r.sku, "keyword": r.keyword, "fetched_at": fetched_at}
+            for r in df_pairs.itertuples(index=False)]
+    conn.execute(text("""
+        INSERT INTO jd_item_keyword (sku, keyword, fetched_at)
+        VALUES (:sku, :keyword, :fetched_at)
+        ON CONFLICT(sku, keyword) DO UPDATE SET fetched_at=excluded.fetched_at
+    """), recs)
+    return len(recs)
+
+
+def _purge_orphans(conn) -> int:
+    """删掉 jd_item 里已经不属于任何关键词的商品（快照语义的收尾）。
+
+    判据用 NOT EXISTS 而不是「keyword 列不在本轮列表」：后者对跨关键词商品是错的——
+    一个商品可能本轮只被「游戏本」搜到、而单值 keyword 列还写着「笔记本电脑」，
+    按单值列判断会把它误删。实测踩过：279 条写进 278 条，丢的那条正是跨关键词商品。
+    """
+    cur = conn.execute(text("""
+        DELETE FROM jd_item
+        WHERE sku IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM jd_item_keyword k WHERE k.sku = jd_item.sku)
+    """))
+    return cur.rowcount or 0
 
 
 def _purge_stale(conn, fresh: pd.DataFrame, table: str, key_col: str) -> int:
@@ -231,6 +318,11 @@ def insert_price_history(df: pd.DataFrame, fetched_at: str) -> int:
     这是刻意的——日粒度走势不需要区分同一天内的抖动，而精确到秒会让
     "隔天降价"的信号被同日噪声淹没。原始秒级时间仍在 fetched_at 里保留。
 
+    「只保留最后一次」必须是**整天作用域**，不能只对同一 sku 生效：
+    当天早些时候采到的 sku 若在本轮被快照清理掉，它的旧行会留在当天历史里，
+    走势图当天的在售数就会大于快照行数。实测踩过：快照 279 行、当天历史 373 行，
+    多出的 94 行全是前几轮的幽灵行，price_trend 的均价与条数一起失真。
+
     只收有 sku 的行：无 sku 的行连"是不是同一件商品"都无法确认，跨日比较没有意义。
     """
     if df.empty or "sku" not in df.columns:
@@ -264,7 +356,34 @@ def insert_price_history(df: pd.DataFrame, fetched_at: str) -> int:
                 r[k] = None
     with get_engine().begin() as conn:
         conn.execute(sql, recs)
+        # 整天作用域收尾：本轮没再出现的 sku，其当天旧行一并删掉。
+        # 不删的话"同一天只留最后一次采集"只对同 sku 成立，被快照清掉的 sku
+        # 会以幽灵行形式留在当天历史里，走势图当天的在售数大于快照行数。
+        _purge_history_day(conn, fetched_date, recs)
     return len(recs)
+
+
+def _purge_history_day(conn, fetched_date: str, recs: list[dict]) -> int:
+    """删掉某采集日里本轮没再出现的 sku 行。
+
+    只在同一天内生效：不同采集日各留一行是历史表的核心语义，绝不能跨日删。
+    分块是因为 SQLite 的绑定参数上限（默认 999），一次采集可能上千条。
+    """
+    if not recs:
+        return 0
+    skus = [r["sku"] for r in recs]
+    purged = 0
+    for i in range(0, len(skus), 500):
+        chunk = skus[i:i + 500]
+        placeholders = ", ".join(f":s{j}" for j in range(len(chunk)))
+        params = {f"s{j}": s for j, s in enumerate(chunk)}
+        params["d"] = fetched_date
+        cur = conn.execute(text(
+            f"DELETE FROM jd_price_history WHERE fetched_date = :d "
+            f"AND sku NOT IN ({placeholders})"
+        ), params)
+        purged += cur.rowcount or 0
+    return purged
 
 
 def query_stats() -> dict[str, pd.DataFrame]:
@@ -326,13 +445,16 @@ def query_stats() -> dict[str, pd.DataFrame]:
             ORDER BY 价差 DESC
         """), conn)
         # 关键词维度：两个关键词（笔记本电脑 / 游戏本）的价格结构对比。
-        # 这是 2026-12-17 扩关键词后新增——单词时代这张表只有一行，没有意义。
+        # 口径来自 jd_item_keyword 而不是 jd_item.keyword：同一商品会同时属于两个搜索结果
+        # （实测 73/279 条），单值列只能留一个，按它分组会让游戏本少算 74 条。
+        # 这里一个 sku 在两个关键词下各计一次——这正是"该关键词搜到了它"的正确含义。
         by_keyword = pd.read_sql(text("""
-            SELECT keyword AS 关键词, COUNT(*) AS 在售数,
-                   ROUND(AVG(price),0) AS 均价,
-                   ROUND(MIN(price),0) AS 最低, ROUND(MAX(price),0) AS 最高
-            FROM jd_item WHERE condition = '全新' AND price IS NOT NULL
-            GROUP BY keyword HAVING 在售数>=3 ORDER BY 均价 DESC
+            SELECT k.keyword AS 关键词, COUNT(*) AS 在售数,
+                   ROUND(AVG(i.price),0) AS 均价,
+                   ROUND(MIN(i.price),0) AS 最低, ROUND(MAX(i.price),0) AS 最高
+            FROM jd_item_keyword k JOIN jd_item i ON i.sku = k.sku
+            WHERE i.condition = '全新' AND i.price IS NOT NULL
+            GROUP BY k.keyword HAVING 在售数>=3 ORDER BY 均价 DESC
         """), conn)
         by_condition = pd.read_sql(text("""
             SELECT condition AS 成色, COUNT(*) AS 条数,
