@@ -142,3 +142,11 @@ SCHEDULE_MODE = "cron"              # "cron" | "interval"
 SCHEDULE_CRON_HOURS = (10,)         # 每天 10:00
 SCHEDULE_CRON_MINUTE = 0
 SCHEDULE_INTERVAL_HOURS = 24        # SCHEDULE_MODE="interval" 时生效
+
+# 错过触发点后仍允许补跑多久（秒）。这个值必须**大于单轮采集耗时**，
+# 否则补跑还没跑完就被判成"又错过一次"，白跑。
+# 实测单轮耗时（logs/market.log 2026-12-17）：
+#   18:15:46 第 2 轮 → 19:02:32 第 6 轮，每轮约 11.7 分钟，
+#   跑满 6 轮约 70 分钟。取 2 小时留足余量。
+# 旧值 600（10 分钟）小于单轮耗时，是错的。
+MISFIRE_GRACE_SEC = 7200

@@ -15,6 +15,8 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+import pandas as pd
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 # common/ 是三课题共用模块，不在 src 下，必须单独加进搜索路径
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent / "common"))
@@ -22,6 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent / "common")
 import chart_export
 import logger as logger_mod
 import analyze
+import checkpoint
 import clean
 import config
 import db
@@ -114,6 +117,22 @@ def expand_combos(categories: list[str] | None = None,
     return combos
 
 
+def _top_city_per_category(by_city, top: int) -> list[dict]:
+    """每个品类各取前 top 个城市。
+
+    不能直接 head(15)：by_city 已按品类分组，直接截断等于只留排在前面的品类。
+    实测踩过——苹果样本远多于土豆，head(15) 出来的 15 行全是苹果，
+    土豆的城市一个都不剩，报告里那张表就成了「苹果高价城市榜」，
+    而它标称的是「高价城市 TOP」。
+    """
+    if by_city is None or by_city.empty:
+        return []
+    if "品类" not in by_city.columns:
+        return by_city.head(top).to_dict("records")
+    parts = [g.head(top) for _, g in by_city.groupby("品类", sort=False)]
+    return pd.concat(parts, ignore_index=True).to_dict("records")
+
+
 def run_once(combos: list[dict] | None = None, max_pages: int | None = None,
              budget: int | None = None, cooldown: int | None = None,
              offline: bool = False) -> dict:
@@ -133,6 +152,7 @@ def run_once(combos: list[dict] | None = None, max_pages: int | None = None,
     combo_report: list[dict] = []
     prev_summary = None       # 离线重放时用来继承采集轮次
     round_no = 1
+    ck = None                 # 断点；只有联网路径才建
 
     if offline:
         log.info("[1/4] 离线模式：从 market_quote 读回已采集的报价，不联网")
@@ -172,21 +192,37 @@ def run_once(combos: list[dict] | None = None, max_pages: int | None = None,
         log.info("[1/4] 采集 %d 个组合（每组合最多 %d 页，每轮预算 %d 请求）",
                  len(combos), max_pages, budget)
 
+        # 断点：一轮采集要跑 47-70 分钟，中途被打断的话 all_rows 里的数据会全丢。
+        # 按采集日分区续抓——同一天重跑接着上次的进度，跨日则重新开始。
+        ck = checkpoint.RunCheckpoint.load_or_new(fetched_at[:10])
+        if ck.done or ck.rows:
+            log.info("      %s", ck.restored_summary())
+            round_no = ck.round_no
+        all_rows = ck.rows            # 续上已落盘的行，避免重复抓
+
         fetcher.reset_budget(budget)
-        # 断点续抓表：组合索引 → 下次应从第几页开始。
-        # 没有它的话，被预算打断的红富士第 2 轮会从 p1 重抓，白花 4 个配额。
-        resume = {}
         i = 0
         while i < len(combos):
+            c = combos[i]
+            key = checkpoint.combo_key(c)
+
+            # 已完成的组合直接跳过，不花一个配额
+            if ck.is_done(key):
+                prev = ck.done[key]
+                if not any(r["breed"] == prev.get("breed") and r["prov"] == prev.get("prov")
+                           for r in combo_report):
+                    combo_report.append(dict(prev))
+                i += 1
+                continue
+
             if fetcher.budget_left() <= 0:
                 log.info("  --- 预算用尽，冷却 %ds 后开第 %d 轮 ---", cooldown, round_no + 1)
                 time.sleep(cooldown)
                 fetcher.reset_budget(budget)
-                round_no += 1
+                round_no = ck.bump_round()
                 continue        # 不开新组合，先把被打断的那个续完
 
-            c = combos[i]
-            start = resume.get(i, 1)
+            start = ck.start_page(key)
             log.info("  [%d/%d] %s/%s（cat=%s breed=%s prov=%s%s）",
                      i + 1, len(combos), c["breed"], c["prov"],
                      c["category"], c["breed_id"], c["prov_id"],
@@ -206,12 +242,15 @@ def run_once(combos: list[dict] | None = None, max_pages: int | None = None,
                 if res["declared_total"] is not None:
                     prev["declared"] = res["declared_total"]
             else:
-                combo_report.append({
+                prev = {
                     "category": c["category"], "breed": c["breed"], "prov": c["prov"],
                     "got": len(res["rows"]), "declared": res["declared_total"],
                     "pages": res["pages"], "stop_reason": res["stop_reason"],
-                })
-            all_rows.extend(res["rows"])
+                }
+                combo_report.append(prev)
+            # 先落盘再判断是否被打断：被打断那批的 rows 同样有价值
+            ck.append_rows(res["rows"])
+            all_rows = ck.rows
             log.info("    小计 %d 条（声明 %s，%s，到第 %d 页）",
                      len(res["rows"]), res["declared_total"],
                      res["stop_reason"], res["pages"])
@@ -220,21 +259,21 @@ def run_once(combos: list[dict] | None = None, max_pages: int | None = None,
                 # 配额/网络打断：记下断点，先冷却再续抓。
                 # 不冷却就 continue 会立刻撞下一个 503——实测这样连撞三次，
                 # 每次都让封禁窗口重新计时，越重试越久。
-                resume[i] = max(1, res["pages"] + 1)
+                ck.mark_resume(key, max(1, res["pages"] + 1))
                 if res["stop_reason"] == "network_error":
                     # 网络抖动不是配额封禁，短冷却即可；但预算同样被消耗了，照常重置
                     wait = min(120, cooldown)
                     log.info("  --- 网络中断，%ds 后从 %s 第 %d 页续抓 ---",
-                             wait, c["breed"], resume[i])
+                             wait, c["breed"], ck.start_page(key))
                 else:
                     wait = cooldown
                     log.info("  --- 命中配额限制，冷却 %ds 后从 %s 第 %d 页续抓 ---",
-                             wait, c["breed"], resume[i])
+                             wait, c["breed"], ck.start_page(key))
                 time.sleep(wait)
                 fetcher.reset_budget(budget)
-                round_no += 1
+                round_no = ck.bump_round()
                 continue
-            resume.pop(i, None)
+            ck.mark_done(key, prev)
             i += 1
 
         log.info("[2/4] 清洗（原始 %d 条）", len(all_rows))
@@ -251,6 +290,11 @@ def run_once(combos: list[dict] | None = None, max_pages: int | None = None,
         h = db.insert_quote_history(df, fetched_at)
         log.info("      追加 market_quote_history %d 行（采集日 %s，同日重跑覆盖）",
                  h, fetched_at[:10])
+        # 数据已入库，断点使命结束。不清的话下次启动会跳过这些组合、直接空跑。
+        # 放在入库之后而非采集之后：入库失败时断点还在，可以重试而不必重抓。
+        if ck is not None:
+            ck.purge()
+            log.info("      断点已清除（本轮采集完整入库）")
 
     log.info("[4/4] 聚合与出图")
     stats = db.query_stats()
@@ -304,7 +348,7 @@ def run_once(combos: list[dict] | None = None, max_pages: int | None = None,
         "by_product": stats["by_product"].to_dict("records"),
         "by_category": stats["by_category"].to_dict("records"),
         "by_cat_prov": stats["by_cat_prov"].to_dict("records"),
-        "by_city_top": stats["by_city"].head(15).to_dict("records"),
+        "by_city_top": _top_city_per_category(stats["by_city"], 15),
         "price_bins": analyze.price_bins_by_category(stats["all_prices"]),
         "price_trend": stats["price_trend"].to_dict("records"),
         "charts": charts,

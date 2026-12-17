@@ -1,0 +1,178 @@
+"""
+[INPUT]: 依赖 config.DATA_DIR 定位断点目录；依赖 json / pathlib 做读写
+[OUTPUT]: 导出 RunCheckpoint 类与 combo_key()，提供「已完成的组合 + 已抓到的行」落盘与恢复
+[POS]: topic2_market 的断点层。一轮采集跨 47-70 分钟、中途必然被 503 打断，
+       而 main.run_once 的 all_rows 是局部变量、只在采集全部结束后才入库——
+       进程一退出，已抓到的几百条全丢，重启从第 1 个组合重来。
+       本层把进度落盘，下次启动跳过已完成部分继续。
+       按采集日分区（state.json 里的 day 字段）：跨日重跑不复用昨日断点，
+       因为隔天行情已变，续抓昨日剩余组合会把两个时点的报价混进同一轮。
+[PROTOCOL]: 更新本头后同步检查 topic2_market/CLAUDE.md
+"""
+
+import json
+from pathlib import Path
+
+import config
+
+# 断点目录。放在 data/ 下而不是 runs/：它是可重跑的中间状态，
+# 与 data/market.db 同属「采集过程」的产物，清理 data/ 时一起清掉才合理。
+CKPT_DIR = config.DATA_DIR / ".checkpoint"
+STATE_FILE = CKPT_DIR / "state.json"
+ROWS_FILE = CKPT_DIR / "rows.jsonl"
+
+
+def combo_key(c: dict) -> str:
+    """组合的稳定标识。
+
+    用「品类|品种|省份」而不是列表下标：命令行换 --provinces 或 --breeds 时
+    组合数与顺序都会变，下标会错位，续抓就跳到别的组合上。
+    """
+    return f"{c['category']}|{c['breed']}|{c['prov']}"
+
+
+class RunCheckpoint:
+    """一轮采集的断点。
+
+    用法：
+        ck = RunCheckpoint.load_or_new("2026-12-17")
+        for c in combos:
+            if ck.is_done(combo_key(c)):
+                continue                      # 跳过已完成，不花配额
+            rows = fetch(...)
+            ck.append_rows(rows)              # 立刻落盘，进程死了也不丢
+            ck.mark_done(combo_key(c), meta)  # 记完成状态
+        ck.purge()                            # 整轮成功后才清
+    """
+
+    def __init__(self, day: str, done: dict | None = None,
+                 resume: dict | None = None, round_no: int = 1):
+        self.day = day
+        # key → {category, breed, prov, got, declared, pages, stop_reason}
+        self.done: dict[str, dict] = done or {}
+        # key → 下次应从第几页开始（只对被打断、尚未完成的组合有效）
+        self.resume: dict[str, int] = resume or {}
+        self.round_no = round_no
+        self._rows: list[dict] = []
+        self._rows_fh = None
+
+    # ---------------- 载入与保存 ----------------
+
+    @classmethod
+    def load_or_new(cls, day: str) -> "RunCheckpoint":
+        """同一天有断点就续，否则开新的。
+
+        day 是采集日（YYYY-MM-DD），不是时间戳。用时间戳的话每次启动都是新断点，
+        等于没有断点。
+        """
+        CKPT_DIR.mkdir(parents=True, exist_ok=True)
+        if STATE_FILE.exists():
+            try:
+                st = json.loads(STATE_FILE.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                st = None
+            if st and st.get("day") == day:
+                ck = cls(day, st.get("done") or {}, st.get("resume") or {},
+                         int(st.get("round") or 1))
+                ck._load_rows()
+                return ck
+            # 跨日的旧断点没有复用价值，直接清掉，避免 rows.jsonl 越积越大
+            cls(day).purge()
+
+        # 新断点：确保 rows.jsonl 是空的，否则会混进上一轮残留
+        ROWS_FILE.write_text("", encoding="utf-8")
+        return cls(day)
+
+    def _load_rows(self) -> None:
+        if not ROWS_FILE.exists():
+            return
+        for line in ROWS_FILE.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                self._rows.append(json.loads(line))
+            except json.JSONDecodeError:
+                # 断电时最后一行可能是半截，跳过它而不是整轮作废
+                continue
+
+    def _save_state(self) -> None:
+        CKPT_DIR.mkdir(parents=True, exist_ok=True)
+        STATE_FILE.write_text(json.dumps({
+            "day": self.day,
+            "round": self.round_no,
+            "done": self.done,
+            "resume": self.resume,
+        }, ensure_ascii=False, indent=1), encoding="utf-8")
+
+    # ---------------- 进度 ----------------
+
+    def is_done(self, key: str) -> bool:
+        return key in self.done
+
+    def start_page(self, key: str) -> int:
+        """该组合下次应从第几页开始。没有断点就从第 1 页。"""
+        return int(self.resume.get(key, 1))
+
+    def mark_done(self, key: str, meta: dict) -> None:
+        """标记组合完成，并清掉它的续抓断点。"""
+        self.done[key] = meta
+        self.resume.pop(key, None)
+        self._save_state()
+
+    def mark_resume(self, key: str, page: int) -> None:
+        """记录被打断的组合应从哪页续抓。"""
+        self.resume[key] = max(1, int(page))
+        self._save_state()
+
+    def bump_round(self) -> int:
+        self.round_no += 1
+        self._save_state()
+        return self.round_no
+
+    # ---------------- 数据 ----------------
+
+    def append_rows(self, rows: list[dict]) -> None:
+        """立刻把这一批行追加落盘并 flush。
+
+        为什么要 flush：进程被 Ctrl-C 或断电时，缓冲区里的内容不会写盘。
+        每批几十行，flush 的开销可以忽略，丢数据的代价是几十分钟配额。
+
+        为什么先写 state：rows.jsonl 若存在而 state.json 不存在，
+        重启时会被判定成"全新断点"并把 rows.jsonl 清空——已抓的行全丢。
+        保证任何一次落盘之前 state 已在盘上，这个窗口就不存在。
+        """
+        if not rows:
+            return
+        CKPT_DIR.mkdir(parents=True, exist_ok=True)
+        if not STATE_FILE.exists():
+            self._save_state()
+        with ROWS_FILE.open("a", encoding="utf-8") as f:
+            for r in rows:
+                f.write(json.dumps(r, ensure_ascii=False) + "\n")
+            f.flush()
+        self._rows.extend(rows)
+
+    @property
+    def rows(self) -> list[dict]:
+        return self._rows
+
+    # ---------------- 清理 ----------------
+
+    def purge(self) -> None:
+        """删除断点。整轮成功入库后调用，否则下次会跳过已完成的组合。"""
+        self.done.clear()
+        self.resume.clear()
+        self._rows.clear()
+        for p in (STATE_FILE, ROWS_FILE):
+            try:
+                p.unlink()
+            except FileNotFoundError:
+                pass
+
+    # ---------------- 报告 ----------------
+
+    def restored_summary(self) -> str:
+        """给日志用的一句话：续了几个组合、已有多少行。"""
+        return (f"续用断点：已完成 {len(self.done)} 个组合、"
+                f"待续 {len(self.resume)} 个、已落盘 {len(self._rows)} 行")

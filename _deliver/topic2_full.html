@@ -1,4 +1,4 @@
-<div class="tut"><h3 class="tut-title">实战教程（二）：从零手写课题二 —— 组合展开、预算分轮与断点续抓</h3><p class="tut-desc">课题二抓惠农网苹果行情：HTML 列表页、登录墙、503 滑动配额、自由筛选组合。分层与课题一完全同构（抓→洗→存→画→说），差异全部在采集层：把「翻更多页」换成「换筛选组合」，并把 503 变成可控的预算分轮。</p>
+<div class="tut"><h3 class="tut-title">实战教程（二）：从零手写课题二 —— 组合展开、预算分轮与断点续抓</h3><p class="tut-desc">课题二抓惠农网苹果与土豆行情：HTML 列表页、登录墙、503 滑动配额、自由筛选组合。分层与课题一完全同构（抓→洗→存→画→说），差异全部在采集层：把「翻更多页」换成「换筛选组合」，并把 503 变成可控的预算分轮。</p>
 <p>下面按「你自己能动手」的顺序写完整流程。整个项目只做五件事：<strong>抓 → 洗 → 存 → 画 → 说</strong>。每做完一件立刻验证，不必等全部写完再运行；初学者最常见的失败就是一口气写完七个文件，然后不知道报错出在哪一步。</p>
 
 <h3>先看环境（和课题一一样，直接复用）</h3>
@@ -306,9 +306,9 @@ def insert_quote_history(df, fetched_at):
 
 <hr>
 
-<h1>第 5 步：画图（6 张图 + 离线化）</h1>
+<h1>第 5 步：画图（8 张图 + 离线化）</h1>
 
-<p><strong>目标</strong>：把聚合结果画成 6 张图。课题二的核心结论是「地域差异」（哪个省贵、什么品种贵、价格落在哪一档），所以图都要为「分组对比」服务，不是简单罗列数字。</p>
+<p><strong>目标</strong>：把聚合结果画成 8 张图。课题二的核心结论是「地域差异」（哪个省贵、什么品种贵、价格落在哪一档），所以图都要为「分组对比」服务，不是简单罗列数字。</p>
 
 <p>新建 <code>analyze.py</code>，每个函数只读数据库聚合结果，不碰网络与数据库：</p>
 
@@ -375,21 +375,26 @@ def render_dist_pie(all_prices):
     # 全国排最前：它覆盖所有产区、抓到的省份最多，是最有价值的一批数据
 </code></pre>
 
-<p>实测数字（<code>--dry-run</code> 打印）：<strong>31 个品种 × 8 个省份 = 248 个组合</strong>。每个组合最多 5 页，总请求数远超一个窗口的 10 个配额，所以必须分轮。</p>
+<p>实测数字（<code>--dry-run</code> 打印）：<strong>默认 632 个组合</strong>（苹果 31 品种 × 8 省份 = 248，土豆 48 品种 × 8 省份 = 384）。每个组合最多 5 页，总请求数远超一个窗口的 10 个配额，所以必须分轮。</p>
 
-<pre><code># 分轮采集在 run_once()（main.py:105）里
+<pre><code># 分轮采集在 run_once() 里；断点状态在 checkpoint.RunCheckpoint（按采集日分区落盘）
 # 每轮打满预算 9 个请求 → 冷却 600 秒 → 开下一轮
+ck = checkpoint.RunCheckpoint.load_or_new(fetched_at[:10])
+all_rows = ck.rows                    # 进程重启后已抓到的行从盘上读回
 while i < len(combos):
-    if fetcher.budget_left() <= 0:      # 预算用尽：冷却、清零、轮号 +1
-        time.sleep(cooldown); fetcher.reset_budget(budget); round_no += 1
-        continue                        # 不开新组合，先把被打断的续完
-    res = fetcher.crawl(c["category"], ..., start_page=resume.get(i, 1))
+    key = checkpoint.combo_key(c)
+    if ck.is_done(key):               # 已完成的组合，不花一个配额
+        i += 1; continue
+    if fetcher.budget_left() <= 0:    # 预算用尽：冷却、清零、轮号 +1
+        time.sleep(cooldown); fetcher.reset_budget(budget)
+        round_no = ck.bump_round(); continue    # 先把被打断的续完
+    res = fetcher.crawl(..., start_page=ck.start_page(key))
+    ck.append_rows(res["rows"])       # 先落盘再判断：被打断那批的行同样有价值
     if res["stop_reason"] in ("rate_limited", "network_error"):
-        resume[i] = max(1, res["pages"] + 1)   # 记断点：下一轮从这个页续
-        time.sleep(cooldown)                   # 不冷却就 continue 会立刻撞下一个 503
+        ck.mark_resume(key, max(1, res["pages"] + 1))
+        time.sleep(cooldown)          # 不冷却就 continue 会立刻撞下一个 503
         fetcher.reset_budget(budget)
-        continue
-    resume.pop(i, None); i += 1           # 这个组合完事了，才前进到下一个
+        round_no = ck.bump_round(); continue
 </code></pre>
 
 <p><strong>三处关键细节</strong>：</p>
@@ -397,6 +402,8 @@ while i < len(combos):
 <ul>
 <li><code>continue</code> 不推进组合索引——被打断的组合下一轮<strong>先续完</strong>，才轮到新的组合，避免白花配额。</li>
 <li>续抓的产出<strong>并进同一条组合记录</strong>（<code>prev["got"] += len(res["rows"])</code>），报告里仍是一个组合，不是两条。</li>
+<li><strong>组合键用 <code>category|breed|prov</code>，不用列表下标</strong>：<code>--provinces</code>/<code>--breeds</code> 一变下标就漂移，会把 A 组合的进度安到 B 组合头上。</li>
+<li><strong>断点按采集日分区</strong>：隔天重跑不复用昨日断点，否则两个时点的报价会混进同一轮。</li>
 <li>网络抖动和 503 分开处理：网络错误冷却 <code>min(120, cooldown)</code> 短等即可，503 必须等满 600 秒。实测「不冷却就 continue」会连撞三次 503，每次都让封禁窗口重新计时，越重试越久。</li>
 </ul>
 
@@ -457,7 +464,7 @@ cd D:/crawler-course/topic2_market/src
 # 3) 验证图与库都在
 dir ..\output
 dir ..\data
-# output/ 应有 6 张图 HTML + assets/echarts.min.js
+# output/ 应有 8 张图 HTML + assets/echarts.min.js
 # data/market.db 快照表 + market_quote_history 历史表</code></pre>
 
 <p><strong>result.json 每个字段怎么来的</strong>：</p>
@@ -478,7 +485,7 @@ dir ..\data
 
 <pre><code># 1) 控制台：六步是否都过、有无 [警告]、组合总数是否对得上预期（248）
 # 2) result.json：offline_ready 必须是 true、db_total_rows 与库里实际行数一致
-# 3) output/：6 张图 HTML + assets/echarts.min.js 是否都在
+# 3) output/：8 张图 HTML + assets/echarts.min.js 是否都在
 # 断网状态下再开一遍图——能正常渲染、无空白，才算通过</code></pre>
 
 <p><strong>从 result.json 到报告</strong>：报告需要的所有数字都在 result.json 里，不需要再读数据库。</p>
@@ -508,7 +515,7 @@ dir ..\data
 <div class="practice"><h3>自己动手</h3>
 <ol>
 <li><strong>完整跑一遍</strong>：上面第八节的命令按顺序执行，确认 offline_ready=true、db_total_rows 与库里实际行数一致。</li>
-<li><strong>算一笔配额账</strong>：248 个组合 × 平均 2 页，需要约 500 个请求；每个窗口 9 个、冷却 600 秒，共几轮？整轮跑完要多久？这就是 result.json 里 rounds 是值得看的字段。</li>
+<li><strong>算一笔配额账</strong>：632 个组合 × 平均 2 页，需要约 1264 个请求；每个窗口 9 个、冷却 600 秒，共几轮？整轮跑完要多久？这就是 result.json 里 rounds 是值得看的字段。实测土豆那 48 个组合跑了 6 轮、约 70 分钟。</li>
 <li><strong>改坏再修好（理解前缀匹配）</strong>：把 split_place() 里的前缀匹配换成 <code>re.match(r".*?省", place)</code>，跑 tests/test_clean.py——「云南昭通市」的省名断言会失败。改回来，测试恢复绿。</li>
 <li><strong>读一次 combo_summary</strong>：打开 output/result.json，回答三个问题——combos_login_wall 是好事还是坏事？combos_rate_limited &gt; 0 时下一步该做什么？clean_report 里 converted 是几？答得出来说明这篇读懂了。</li>
 </ol></div>

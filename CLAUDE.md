@@ -12,7 +12,7 @@ Python 3.12 + requests + BeautifulSoup4 + pandas + SQLAlchemy + pyecharts + APSc
 - `topic1_weather/` —— 课题一 城市天气与出行建议系统（基础）
 - `topic2_market/` —— 课题二 农产品市场价格采集与地域差异分析（基础）
 - `topic3_jd/` —— 课题三 电商平台商品比价与监控（进阶）
-- `common/` —— 三课题共用模块（图表离线化、日志装配）
+- `common/` —— 三课题共用模块（图表离线化、日志装配、调度器装配）
 - `common/assets/echarts.min.js` —— 共享的离线图表依赖，三个课题都从这里取
 - `.venv/` —— 共享虚拟环境（uv 创建，Python 3.12.12，**无 pip**，用 `uv pip` 管理）
 - `.probe/` —— 探测阶段抓到的原始页面，仅用于复核，不参与运行
@@ -38,6 +38,21 @@ Python 3.12 + requests + BeautifulSoup4 + pandas + SQLAlchemy + pyecharts + APSc
 
   各课题的 `src/logger.py` 是薄适配层，只决定自己的日志文件名与组件名，**不重复实现 handler 装配**。
   `encoding` 必须显式指定：Windows 默认 GBK，中文日志会写成乱码或直接抛 `UnicodeEncodeError`。
+
+- `common/scheduler_base.py`：
+  - `build_scheduler(config, job, name, log, args, blocking)` —— 按 `config.SCHEDULE_MODE`
+    装配 Cron 或 Interval 触发，统一 `misfire_grace_time=config.MISFIRE_GRACE_SEC` 与
+    `coalesce=True`；作业 id 是 `{name}_daily` / `{name}_interval`
+  - `run_forever(sched, log, on_start)` —— 注册 `EVENT_SCHEDULER_STARTED` 监听器打印
+    下次触发时间，`start()` 阻塞，Ctrl-C 优雅退出；`on_start` 供各课题打自己的启动信息
+  - `quiet_apscheduler()` / `stamp()` —— 压 APScheduler 自身日志、统一时间戳格式
+
+  三个课题的 `src/scheduler.py` 是薄适配层，只决定「作业体是什么、作业叫什么、日志组件叫什么」。
+  抽出来的理由是三个文件原先除作业体外逐行相同（各约 60 行），改一处要同步三处，
+  而漏改的那个不会报错，只会在某天少跑一次。触发时刻与宽限时长仍由各课题的 `config.py` 决定。
+
+  `common/tests/test_scheduler_base.py`（34 条断言）锁住三个课题的触发时刻、宽限时长、
+  作业 id 与位置参数透传——这三项按课题特性逐个定，写错不会报错。
 
 ## 图表必须离线可开（交付硬要求）
 
@@ -98,6 +113,10 @@ cd topic1_weather && ../.venv/Scripts/python.exe tests/test_seed.py
 cd topic1_weather && ../.venv/Scripts/python.exe tests/test_offline.py
 cd topic1_weather && ../.venv/Scripts/python.exe tests/test_report.py
 cd topic2_market && ../.venv/Scripts/python.exe tests/test_clean.py
+cd topic2_market && ../.venv/Scripts/python.exe tests/test_checkpoint.py
+cd topic3_jd && ../.venv/Scripts/python.exe tests/test_clean.py
+cd topic3_jd && ../.venv/Scripts/python.exe tests/test_health.py
+.venv/Scripts/python.exe common/tests/test_scheduler_base.py
 ```
 
 ## 三个课题的数据源事实（均为实测，详见各 L2）
@@ -130,6 +149,8 @@ cd topic2_market && ../.venv/Scripts/python.exe tests/test_clean.py
 - **`product == category` 的行不是品种**：那是「全国口径不筛品种」时抓到的报价，卖家没标品种，
   页面 `product` 显示的就是品类名。把它当成叫「苹果」的品种排进品种榜，它的均价其实是
   全部品种的混合值，既不是品种均价，又把其他品种的位次挤乱。聚合时 `WHERE product <> category`
+- **带品类维度的榜单不能直接 `head(N)`**：`by_city` 按品类分组后，`head(15)` 只会留下排在前面的
+  品类（实测 15 行全是苹果）。多品类榜单一律按品类各取各的前 N，再拼接
 
 ## 快照与历史（三课题统一范式）
 
@@ -179,6 +200,13 @@ cd topic2_market && ../.venv/Scripts/python.exe tests/test_clean.py
   预警与预报口径打架时（`alarms.conflict=true`）显式提示以官方为准
 - **调度**：三课题都有 `scheduler.py`，`--once` 立即跑一次。
   注意 `--once` 会**真实联网采集**，不是空跑；只想验证调度链路就用桩替换 `run_once`。
+  装配逻辑（触发方式二选一、misfire 宽限、启动打印下次触发时间）统一在
+  `common/scheduler_base.py`，三个 `scheduler.py` 只是薄适配层，只写自己的作业体。
+  三个参数必须跟着任务特性走，不能照抄：`STALE_HOURS`（课题一）由调度周期 × 1.5 推导，
+  写死数字会和 cron 间隔撞成边界误判；`MISFIRE_GRACE_SEC` 按单轮实测耗时定
+  （课题一 600 / 课题二 7200 / 课题三 1800）；打印下次触发时间只能在
+  `EVENT_SCHEDULER_STARTED` 监听器里做，`start()` 之前读 `next_run_time` 会抛
+  `AttributeError`（`Job` 用 `__slots__`）
 - **日志**：三个课题统一走 `logging`，同时输出终端与各自 `logs/<topic>.log`
   （课题一 `weather.log`、课题二 `market.log`、课题三 `jd.log`）。
   文件名固定、由 handler 按天滚动成 `<base>.2026-12-17`，**不是每天新建一个日期名文件**。
@@ -190,8 +218,13 @@ cd topic2_market && ../.venv/Scripts/python.exe tests/test_clean.py
   报告与答辩里用到就必须声明
 - **测试**：三课题都有 `tests/test_*.py`，纯 assert 脚本、无 pytest 依赖，用临时库隔离不碰生产数据。
   课题一 231 条（规则 37 + 预警 43 + 漂移 40 + 存储 19 + 采集 12 + 种子 19 + 离线 23 + 报告 38），
-  课题二 54 条（清洗 + 历史表 + 多品类聚合），
-  课题三 95 条（清洗 + 型号抽取 + CPU 归一 + 跨关键词归属 + 历史表当天作用域）。
+  课题二 79 条（清洗 54：清洗 + 历史表 + 多品类聚合 + 三处聚合修正；断点 25：跨日分区、组合键、
+  续抓页码、purge），
+  课题三 156 条（清洗 131：型号抽取 + 多型号剔除 + 中文型号白名单 + CPU 归一 +
+  跨关键词归属 + 品牌渠道拆分 + 历史表当天作用域 + 跨日降价榜；健康状态 25：登录/风控拦截落盘、
+  stale 判定区分「调度器死了」与「被登录态挡住」），
+  `common/` 34 条（调度装配 34：三课题触发时刻/宽限/作业 id 不串味、interval 模式、
+  位置参数透传、启动监听器与 `on_start` 回调）。**合计 500 条**。
   改清洗规则、聚合口径或历史表写入后必须重跑对应课题的测试
 
 ## 分层约定（三个课题一致）
@@ -204,7 +237,9 @@ cd topic2_market && ../.venv/Scripts/python.exe tests/test_clean.py
 | 存储 | `db.py` | DDL 与幂等写入。上层不写 SQL |
 | 分析 | `advice.py` / `analyze.py` / `drift.py` | 规则与图表，只读数据 |
 | 编排 | `main.py` | 按序串联各层，不含业务细节 |
-| 调度 | `scheduler.py` | 只调 `run_once`，不含业务细节（三课题一致） |
+| 断点 | `checkpoint.py` | 长任务的进度与已抓行落盘，重启跳过已完成部分（仅课题二） |
+| 健康 | `health.py` | 「为什么没采到」落成独立文件，让 stale 判定分得清原因（仅课题三） |
+| 调度 | `scheduler.py` | 只调 `run_once`，不含业务细节（三课题一致）。装配在 `common/scheduler_base.py`；各课题只决定作业体与作业名，触发时刻与 `MISFIRE_GRACE_SEC` 仍由自己的 `config.py` 定 |
 | 日志 | `logger.py` | 终端 + 按天切分的文件，其余模块不直接 print（三课题一致） |
 | 测试 | `tests/test_*.py` | 纯 assert 脚本，无 pytest 依赖（三课题一致） |
 

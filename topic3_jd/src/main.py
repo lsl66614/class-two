@@ -24,6 +24,7 @@ import clean
 import config
 import db
 import fetcher
+import health
 
 log = logger_mod.setup("jd.main")
 
@@ -78,6 +79,9 @@ def run_once(keywords=None, pages: int = config.MAX_PAGES, offline: bool = False
         # 浏览器进程可能被用户关掉或机器重启；先重开一次（登录凭据常驻 .jdprofile）
         fetcher.ensure_session()
         if not fetcher.is_logged_in():
+            # 先落状态再抛：SystemExit 在写 result.json 之前，不落状态的话
+            # 外部只能看到 result.json 停在上次成功那天，看不出是被登录挡住了
+            health.record_blocked("未检测到京东登录态", kind="login")
             raise SystemExit("未检测到京东登录态。请用浏览器登录一次京东，"
                              "登录凭据会常驻 .jdprofile；否则搜索页会返回"
                              "「访问频繁」空页。")
@@ -96,12 +100,14 @@ def run_once(keywords=None, pages: int = config.MAX_PAGES, offline: bool = False
                 rows = fetcher.search_keyword(kw, pages)
             except fetcher.RiskBlocked as exc:
                 # 风控是停手信号，不是继续翻页的理由：再打只会延长冷却窗口
+                health.record_blocked(f"风控拦截：{exc}", kind="risk")
                 raise SystemExit(f"京东搜索被风控拦截，已停止本轮：{exc}")
             all_rows.extend(rows)
             log.info("    小计 %d 条", len(rows))
 
         # 落盘后才能 --offline 重放本轮数据；不写这一步，--offline 永远是死的
         fetcher.save_raw(all_rows)
+        health.record_ok(len(all_rows))
 
     log.info("[2/4] 清洗（原始 %d 条）", len(all_rows))
     df, report = clean.clean(all_rows)
@@ -132,11 +138,15 @@ def run_once(keywords=None, pages: int = config.MAX_PAGES, offline: bool = False
         "model_bar": analyze.render_model_bar(stats["by_model"]),
         "series_spread": analyze.render_series_spread(stats["series_spread"]),
         "keyword_bar": analyze.render_keyword_bar(stats["by_keyword"]),
+        "price_change": analyze.render_price_change(stats["price_change"]),
     }
     for k, v in charts.items():
         log.info("      %s: %s", k, v or "（数据不足，跳过）")
     if not charts["price_trend"]:
         log.info("      走势图跳过：历史表只有 %d 个采集日，需至少 2 天才画得出趋势",
+                 len(stats["price_trend"]))
+    if not charts["price_change"]:
+        log.info("      降价榜跳过：需同一商品在两个采集日都有记录（当前 %d 个采集日）",
                  len(stats["price_trend"]))
 
     # 离线化是否真的成功，必须写进 result.json：图表断网白屏是交付事故。
@@ -151,6 +161,8 @@ def run_once(keywords=None, pages: int = config.MAX_PAGES, offline: bool = False
         "clean_report": report,
         "offline_ready": off_status["offline_ready"], "offline": off_status,
         "stale": stale["stale"], "stale_info": stale,
+        # 运行健康度：区分「调度器死了」与「调度器活着但被登录态/风控挡住」
+        "health": health.read_status(),
         "by_brand": stats["by_brand"].to_dict("records"),
         "by_series": stats["by_series"].to_dict("records"),
         "by_cpu": stats["by_cpu"].to_dict("records"),
@@ -159,6 +171,7 @@ def run_once(keywords=None, pages: int = config.MAX_PAGES, offline: bool = False
         "by_keyword": stats["by_keyword"].to_dict("records"),
         "by_condition": stats["by_condition"].to_dict("records"),
         "price_trend": stats["price_trend"].to_dict("records"),
+        "price_change": stats["price_change"].head(30).to_dict("records"),
         "item_count": int(len(stats["items"])),
         "charts": charts,
     }

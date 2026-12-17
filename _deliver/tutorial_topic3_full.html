@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<title>爬虫课程设计项目升级总结</title>
+<title>课题三实战教程：从零手写京东比价采集</title>
 <style>
 @page { size: A4; margin: 2cm 2.2cm; }
 body { font-family: "Microsoft YaHei", "PingFang SC", sans-serif; font-size: 14px; line-height: 1.75; color: #1f2329; }
@@ -43,11 +43,11 @@ hr { border: none; border-top: 1px solid #cbd5e0; margin: 16px 0; }
 </style>
 </head>
 <body>
-<h1>实战教程：从零手写课题三（独立完整版）</h1>
-<p style="color:#4a5568;">项目：D:\crawler-course\topic3_jd —— 京东商品比价采集课题（两关键词 + 型号维度）<br>
-本文件把课题三的完整教程独立成册，覆盖第 0 步到第 8 步：登录态浏览器、前端结构适配、字段归一、型号抽取、三表存储、对数轴出图、调度、完整跑通。<strong>每节都有「自己动手」验证，读完不练等于没读。</strong></p>
+<h1>实战教程：从零手写京东比价采集（独立完整版）</h1>
+<p style="color:#4a5568;">项目：D:\crawler-course\topic3_jd —— 京东商品比价与监控采集课题（两个关键词 + 型号维度 + 跨日降价）<br>
+本文件把课题三的完整教程独立成册，覆盖第 0 步到第 9 步：登录态浏览器、前端结构适配、字段归一、型号抽取与多型号剔除、四表存储、对数轴出图、跨日降价监控、调度、完整跑通。<strong>每节都有「自己动手」验证，读完不练等于没读。</strong></p>
 
-<div class="tut"><h3 class="tut-title">实战教程（课题三）：从零手写课题三 —— 登录态浏览器、前端结构适配与字段归一</h3><p class="tut-desc">课题三抓京东搜索页：必须登录、前端是 React + CSS Modules（类名带哈希）、标题是自由文本。分层与课题一、二同构（抓→洗→存→画→说），差异全部在采集与清洗：真实浏览器带登录态抓、选择器扛改版、自由文本抽结构化字段（品牌 → 系列 → <strong>型号</strong>）。</p>
+<div class="tut"><h3 class="tut-title">实战教程（课题三）：从零手写京东比价 —— 登录态浏览器、前端结构适配与字段归一</h3><p class="tut-desc">课题三抓京东搜索页：必须登录、前端是 React + CSS Modules（类名带哈希）、标题是自由文本。分层与课题一、二同构（抓→洗→存→画→说），差异全部在采集与清洗：真实浏览器带登录态抓、选择器扛改版、翻页靠点分页控件、自由文本抽结构化字段（品牌 → 系列 → <strong>型号</strong>）。</p>
 <p>下面按「你自己能动手」的顺序拆开完整流程。整个项目只做五件事：<strong>抓 → 洗 → 存 → 画 → 说</strong>。每做完一件立刻验证；初学者最常见的失败就是一口气写完七个文件，然后不知道报错出在哪一步。</p>
 
 <h3>先看环境（复用课题一、二的环境，多一个 playwright-cli）</h3>
@@ -55,7 +55,9 @@ hr { border: none; border-top: 1px solid #cbd5e0; margin: 16px 0; }
 
 <pre><code> cd D:/crawler-course
  .venv/Scripts/python.exe -c "import requests, pandas, pyecharts, sqlalchemy; print('ok')"
- where playwright-cli   # 能找到 .cmd 包装器即可，代码里用 shutil.which 解析</code></pre>
+ .venv/Scripts/python.exe -c "import shutil; print(shutil.which('playwright-cli'))"
+ # 能找到 npm 的 .cmd 包装器路径即可；代码里用 shutil.which 解析成 [node, JS 入口]
+ # 找不到就 npm i -g @playwright/cli，再 npx playwright install chromium</code></pre>
 
 <div class="warn">先记住一条铁律：<strong>未登录必失败</strong>。requests 直连或无登录态访问京东搜索页，返回的是「京东验证」页，<code>div[data-sku]</code> 计数为 0——不是网络问题，是风控把机器人挡在门外。所以本课题的一切都从「真实浏览器 + 登录态」开始，先确认这一点，再写任何解析代码。</div>
 
@@ -65,31 +67,44 @@ hr { border: none; border-top: 1px solid #cbd5e0; margin: 16px 0; }
 
 <p><strong>为什么</strong>：课题三的「门」是登录态。不先确认登录态在不在，后面写再多代码都在对着空页调。这一步只做三件事：开浏览器、验登录、数商品卡。</p>
 
-<p><strong>怎么试</strong>：打开真实浏览器（Mira 内置浏览器，已登录京东），访问 <code>https://www.jd.com</code>，按 F12 打开控制台，跑：</p>
-
-<pre><code>// 登录态判据：页面上有「我的订单」且不出现「你好，请登录」——两个条件缺一不可
-document.body.innerText.includes('我的订单')
-// 预期：true（若 false，先在浏览器里登录京东，再继续）</code></pre>
-
-<p>然后在地址栏搜索「笔记本电脑」，打开搜索页，控制台再跑：</p>
+<p><strong>怎么试</strong>：用带登录态的 profile 打开真实浏览器（headed），访问 <code>https://www.jd.com</code>，按 F12 打开控制台，跑：</p>
 
 <pre><code>// 商品卡片锚点：div[data-sku]。每页 60 个
 document.querySelectorAll('div[data-sku]').length
-// 预期：60（若 0，说明未登录或触发了风控页）</code></pre>
+// 预期：搜索页 60；首页为 0（首页没有商品列表，这是正常的）</code></pre>
 
-<p>看到 60，说明登录态和数据都确认了。这一步的三个实测事实，决定了整个项目的架构：</p>
+<p>然后在地址栏搜索「笔记本电脑」，打开搜索页，控制台再跑同样的计数，应为 60。</p>
+
+<div class="warn"><strong>登录判据不是页面文案，是 Cookie。</strong>早期实现查 <code>document.body.innerText.includes('我的订单')</code>，那个文案只出现在<strong>搜索页</strong>顶部导航，京东<strong>首页</strong>的 <code>innerText</code> 取不到——同一个会话在首页报未登录、在搜索页报已登录，判据跟着「当前停在哪个页面」漂移。实测首页 <code>hasOrder=false</code>、搜索页 <code>hasOrder=true</code>，这是假阴性。</div>
+
+<p>正确判据是读 Cookie。Cookie 是<strong>浏览器级状态，与当前页面无关</strong>：</p>
+
+<table><thead><tr><th>Cookie</th><th>含义</th></tr></thead><tbody>
+<tr><td><code>JSESSIONID</code></td><td><strong>未登录时也存在，不能当判据</strong></td></tr>
+<tr><td><code>unick</code></td><td>登录后的昵称</td></tr>
+<tr><td><code>sdtoken</code></td><td>登录令牌</td></tr>
+<tr><td><code>_pst</code></td><td>登录态标记</td></tr>
+<tr><td><code>thor</code></td><td>登录凭据</td></tr>
+</tbody></table>
+
+<p>后四者任一命中即判已登录（<code>fetcher.py</code> 的 <code>_LOGIN_COOKIES</code>）。注意 <code>document.cookie</code> 读不到 httpOnly 的 Cookie，必须走 <code>playwright-cli cookie-list</code>（等价 CDP <code>Network.getAllCookies</code>）。</p>
+
+<p>看到 60 条商品卡，说明登录态和数据都确认了。这一步的四个实测事实，决定了整个项目的架构：</p>
 
 <ul>
 <li><strong>未登录必失败</strong>：返回「京东验证」页，<code>div[data-sku]</code> 为 0。</li>
-<li><strong>独立 profile 也会被风控</strong>：playwright-cli 自己的 profile 访问 <code>www.jd.com</code> 首页都返回「内容太火爆了」。能用的登录态来自真实浏览器（Mira 内置浏览器已登录的会话）。</li>
+<li><strong>headless 的 UA 是独立拦截特征</strong>：<code>playwright-cli</code> 默认 headless，UA 里带 <code>HeadlessChrome/153.0.0.0</code>，京东按这个特征直接拦搜索接口，<strong>Cookie 完全有效也照样返回「访问频繁」</strong>。必须 <code>--headed</code> 打开（<code>config.HEADED</code>）。实测同一 profile 同一 Cookie：headless 被拦、headed 命中 30 条。</li>
+<li><strong>profile 会被标记，要换新的</strong>：<code>.jdprofile</code> 被 headless 反复请求过，即使改成 headed、Cookie 全对，搜索页仍返回「访问频繁」；同一时刻新建的 <code>.jdprofile2</code> 一次就命中。项目当前用的是 <code>.jdprofile2</code>。</li>
 <li><strong>锚点必须用属性不是类名</strong>：新版前端是 React + CSS Modules，类名像 <code>_price_9y3st_31</code> 中间带哈希，每次发版都变；<code>data-sku</code> 属性稳定不变。</li>
 </ul>
 
 <p><strong>页数与关键词</strong>：方案原文要求「前 2-3 页」，本项目取上限 <code>MAX_PAGES = 3</code>；关键词取两个——<code>["笔记本电脑", "游戏本"]</code>。两个关键词才有「同一品类内不同子类的价格结构是否不同」这条结论，单关键词的比价只是「一台机器 vs 另一台机器」。</p>
 
-<div class="note"><strong>风控是 IP 级配额，不是代码问题</strong>：2026-12-17 17:15 的联网尝试在第 1 页就被拦（<code>RiskBlocked: 第 1 页被京东风控拦截</code>），因此 <code>data/raw.jsonl</code> 与库内数据仍是「笔记本电脑」单关键词 62 条（第 1 页 59 条 + 第 2 页 3 条）。这是<strong>正常的降级</strong>：第二个关键词没抓到，<code>by_keyword</code> 只有一行、<code>keyword_bar</code> 返回空串。等冷却后重跑 <code>main.py</code>（不带 <code>--offline</code>）即可补齐。</div>
+<div class="note"><strong>风控是 IP 级配额，不是代码问题</strong>：实测 ego 浏览器（同账号同 IP）先能搜到 30 条，连续测试几十次后同一个 ego 也被拦。判断方法是「换个浏览器能不能搜」——换浏览器也被拦就是 IP 配额耗尽，只能停手等；此时改 Cookie、换 profile 都无用。冷却窗口以十分钟计，实测等 150s、240s、300s 仍被拦。</div>
 
-<blockquote>怎么确认「未登录返回验证页」这个事实的：在未登录的 playwright-cli profile 里跑同样两句 JS，看 <code>data-sku</code> 是 0、页面标题是「京东验证」——你就明白为什么必须登录态。</blockquote>
+<div class="ok"><strong>当前数据规模</strong>：<code>data/raw.jsonl</code> 共 <strong>352 条</strong>（两个关键词各 3 页：笔记本电脑 174 + 游戏本 178），按 sku 去重后 <strong>279 个 sku</strong>（两关键词重叠 73 条）。这是 2026-12-17 用 ego 浏览器补齐的，替换了此前只有单关键词 62 条的旧数据。</div>
+
+<blockquote>怎么确认「未登录返回验证页」这个事实的：在未登录的 profile 里跑同样两句 JS，看 <code>data-sku</code> 是 0、页面标题是「京东验证」——你就明白为什么必须登录态。</blockquote>
 
 <hr>
 
@@ -97,31 +112,34 @@ document.querySelectorAll('div[data-sku]').length
 
 <p><strong>目标</strong>：只做一件事——用真实浏览器打开搜索页，把每张商品卡片的 sku、标题、价格打印到屏幕。不解析、不存库、不画图。</p>
 
-<p>课题三不写常驻浏览器，而是把 <code>playwright-cli</code> 当命令行工具用：每条命令开子进程、拿 stdout、解析回 JSON。先写驱动层的两个工具函数（fetcher.py:29 附近）：</p>
+<p>课题三不写常驻浏览器，而是把 <code>playwright-cli</code> 当命令行工具用：每条命令开子进程、拿 stdout、解析回 JSON。先写驱动层的两个工具函数（fetcher.py:37 附近）：</p>
 
-<pre><code># .cmd 包装器问题：playwright-cli 在本机是 npm 的 .cmd 包装器，没有 .exe。
-# subprocess.run 不走 shell、不按 PATHEXT 补全，直接传裸命令名会抛
-# FileNotFoundError: [WinError 2]。所以模块加载时就解析好路径：
-_CLI = shutil.which("playwright-cli")
-if not _CLI:
-    raise RuntimeError("未找到 playwright-cli，请先安装并在 PATH 中暴露")
+<pre><code># playwright-cli 在本机是 npm 的 .cmd 包装器，没有 .exe。两处坑必须一起绕开：
+#   1) subprocess.run 不走 shell、不按 PATHEXT 补全扩展名，直接传 "playwright-cli"
+#      会抛 FileNotFoundError: [WinError 2]；
+#   2) 即便解析到 .cmd，cmd.exe 仍把 URL 里的 '&amp;' 当命令分隔符——
+#      `...?keyword=笔记本电脑&amp;enc=utf-8&amp;page=1` 被截成三条命令，
+#      报「'enc' 不是内部或外部命令」。
+# 所以解析成 [node, JS 入口] 直接调用，没有 shell 参与，URL 原样传递：
+_NODE = shutil.which("node") or "node"
+_CLI_JS = Path(shutil.which("playwright-cli") or "").parent / "node_modules" / "@playwright" / "cli" / "playwright-cli.js"
+_CLI = [_NODE, str(_CLI_JS)] if _CLI_JS.exists() else [shutil.which("playwright-cli") or "playwright-cli"]
 
-def _eval_json(session, expr, timeout=60000):
-    """在指定浏览器会话里执行 JS，返回解析后的 Python 值。
-    playwright-cli 输出是「### Result」标记 + JSON 本体，这里剥掉包装、
+def _eval_json(js: str) -> dict | list | None:
+    """在页面里执行 JS 并把结果当 JSON 解析回来。
+    playwright-cli 输出是「### Result」标记 + JSON 本体，剥掉包装、
     去掉可能的 ```json 围栏、json.loads。解析失败返回 None 而不是抛异常——
     上层按「0 命中」处理，不在解析层炸掉整轮采集。
     """
-    r = subprocess.run([_CLI, "eval", session, expr],
-                       capture_output=True, text=True, timeout=timeout + 5000)
-    if r.returncode != 0:
+    out = _cli("eval", js)
+    idx = out.find("### Result")
+    if idx &lt; 0:
         return None
-    out = r.stdout
-    if "### Result" in out:
-        out = out.split("### Result", 1)[1]
-    out = out.strip().lstrip("`").rstrip("`").strip()
+    body = out[idx + len("### Result"):].split("### Ran Playwright code")[0].strip()
+    if body.startswith("```"):
+        body = body.split("\n", 1)[1].rsplit("```", 1)[0]
     try:
-        return json.loads(out)
+        return json.loads(body)
     except json.JSONDecodeError:
         return None</code></pre>
 
@@ -161,43 +179,76 @@ for r in rows[:3]:
 <p><strong>逐行说明</strong>：</p>
 
 <ul>
-<li><code>shutil.which("playwright-cli")</code> —— 解析 .cmd 包装器路径。直接 <code>subprocess.run(["playwright-cli", ...])</code> 会 WinError 2，因为 Windows 不自动补 .cmd。</li>
+<li><code>shutil.which("node")</code> + JS 入口 —— 两个 Windows 坑一起绕：WinError 2（不补 .cmd）与 <code>&amp;</code> 被 shell 截断。</li>
 <li><code>_eval_json</code> 解析失败返回 None —— 上层按「0 命中」处理，不在解析层炸掉整轮采集。</li>
 <li><code>[...card.querySelectorAll('[title]')]</code> 取最长 —— 卡片里有很多 [title] 属性（「5万+条评价」也是 title），评价文案短、标题长，天然区分。</li>
 <li><code>[class*="_price_"]</code> 前缀类名 —— 只写前缀不写哈希（见第 2 步）。</li>
 <li><code>data-sku</code> 每页 60 个 —— 和第 0 步手动数的对得上，说明选择器选对了。</li>
 </ul>
 
-<p><strong>这一步最容易犯的错</strong>：直接用旧版京东的选择器（<code>li.gl-item</code> 等），命中 0 条还不报错。先打印 <code>len(rows)</code>，是 0 就先查登录态，别往下写。</p>
+<div class="warn"><strong>这一步最容易犯的错</strong>：直接用旧版京东的选择器（<code>li.gl-item</code> / <code>div.gl-i-wrap</code> / <code>.gl-warp &gt; li</code>），实测全部命中 0 条还不报错。先打印 <code>len(rows)</code>，是 0 就先查登录态与 headless 特征，别往下写。</div>
 
 <hr>
 
-<h1>第 2 步：滚动懒加载与两种冷却（限速）</h1>
+<h1>第 2 步：翻页、滚动懒加载与两种冷却（限速）</h1>
 
-<p><strong>为什么</strong>：京东搜索页是懒加载——只渲染首屏，滚到底才加载下一页。不滚就抽，拿到的是前几屏的商品，价格分布会系统性偏向排在前面的爆款。同时，无节制的连续请求会被风控，需要两种冷却间隔。</p>
+<div class="warn"><strong>本项目最反直觉的一条：<code>page</code> 参数不驱动 SPA，必须点分页控件。</strong>
+早期观察是「<code>goto ?page=1</code> 与 <code>goto ?page=2</code> 各 60 条，sku 交集 56 个（95%），于是判定 page 参数几乎失效」。
+<strong>那个结论是错的</strong>——不是分页失效，是两次 <code>goto</code> 打的是同一个 SPA 地址，前端根本没重新请求。</div>
 
-<p><strong>1. 懒加载靠滚动触发</strong>：分步滚到底再回顶，每步等固定毫秒：</p>
+<p>2026-12-17 实测（ego 浏览器）：</p>
 
-<pre><code>def scroll_to_load(session, max_steps=10):
+<table><thead><tr><th>操作</th><th>结果</th></tr></thead><tbody>
+<tr><td><code>goto ?page=2</code> 后看分页控件</td><td>active 仍是 <strong>1</strong>，内容没换</td></tr>
+<tr><td>点击 <code>[class*="_pagination_item_"]</code> 文本为 "2"</td><td>active 变 2，60 条里 <strong>59 条是新的</strong></td></tr>
+<tr><td>连续点击 1→2→3</td><td>每页新增 56~59 条，页间零重叠</td></tr>
+</tbody></table>
+
+<p>因此正确做法是：<strong>打开第 1 页，再依次点击分页控件翻页</strong>，不要改 URL。<code>page</code> 参数只决定首屏落在哪一页，之后由前端状态机接管。</p>
+
+<p><strong>两个实现细节，不写就会翻页失败</strong>：</p>
+
+<ol>
+<li><strong>点击后必须校验 active 页码</strong>。滚动后立刻点击会命中正在回收的虚拟列表节点，点击返回成功但内容没换。实测第 2 页只拿到 5 条新商品，就是这个原因。重试到 <code>_active_</code> 元素的文本等于目标页为止。</li>
+<li><strong>页内也要按 sku 去重</strong>。虚拟列表会重复渲染同一 sku，同一页 60 个节点里可能只有 57 个唯一商品。</li>
+</ol>
+
+<p><strong>1. 懒加载靠滚动触发</strong>：分步滚到底再回顶，每步等固定毫秒（config.py:44）：</p>
+
+<pre><code>SCROLL_STEPS = 6        # 懒加载：一页 60 条，需滚到 60% 才全部渲染
+SCROLL_WAIT_MS = 1200   # 每步滚动后等 React 渲染
+
+def scroll_to_load() -> None:
     """分步滚动触发懒加载。不滚就抽，拿到的是前几屏的商品——
     价格分布会系统性偏向排在前面的爆款。"""
-    last = 0
-    for _ in range(max_steps):
-        h = _eval_json(session, "window.scrollTo(0, document.body.scrollHeight); document.body.scrollHeight")
-        if not h or h == last:
-            break          # 高度没变 = 滚到底了
-        last = h
-        time.sleep(config.SCROLL_WAIT_MS / 1000.0)   # 等渲染
-    _eval_json(session, "window.scrollTo(0, 0); 'ok'")   # 回顶，省得下次从底部开始</code></pre>
+    for i in range(config.SCROLL_STEPS):
+        _cli("eval", f"() => {{window.scrollTo(0, document.body.scrollHeight * {(i + 1)} / {config.SCROLL_STEPS}); return 1;}}")
+        time.sleep(config.SCROLL_WAIT_MS / 1000)
+    _cli("eval", "() => {window.scrollTo(0, 0); return 1;}")   # 回顶，省得下次从底部开始</code></pre>
 
-<p><strong>2. 两种冷却间隔</strong>（config.py:47）：</p>
+<p><strong>2. 两种冷却间隔</strong>（config.py:56）：</p>
 
-<pre><code>PAGE_INTERVAL_SEC = 8        # 同一关键词内翻页间隔
+<pre><code>PAGE_INTERVAL_SEC = 8        # 同一关键词内翻页的间隔
 KEYWORD_INTERVAL_SEC = 15    # 切换关键词间隔（换词要慢：新页面加载 + 风控重新判断）</code></pre>
 
 <p>为什么两档：同页内翻页是「正常浏览节奏」，快一点没关系；切换关键词等于每次都是一次新的搜索，触发风控的概率更高，必须更慢。<strong>冷却不是礼貌，是风控合规</strong>——低频、拟人节奏采集，不绕过验证码、不破解登录、不高频轰炸目标站点。</p>
 
-<p><strong>会话失效单独一类</strong>：profile 被关、进程被杀时，playwright-cli 报错里含 "No such session" / "Target closed"，抛 <code>PageGone</code> 且<strong>不重试</strong>——重试一万次也是没，必须让人重开浏览器。</p>
+<div class="note"><strong>冷却只管导航，不管本地 eval。</strong><code>_cli(..., throttle=True)</code> 只标在 <code>goto</code> 与 <code>open</code> 上。风控数的是打给 <code>search.jd.com</code> 的<strong>请求次数</strong>；对已加载页面发 <code>eval</code>（滚动、读 DOM、取 Cookie）不产生新的搜索请求。早期实现所有 <code>_cli</code> 调用统一冷却 8 秒，<code>scroll_to_load()</code> 有 6 次 <code>eval</code>，单页光滚动就要 48 秒——跑得慢还不降低风险。改为按需节流后单页降到 <strong>21.7 秒</strong>。</div>
+
+<div class="warn"><strong>冷却逻辑必须写在重试内部</strong>。tenacity 的重试间隔是 2/4/8 秒指数退避；若冷却写在重试外层，第一次重试只等 2 秒，比设计的 8 秒还短，正好撞进京东的风控窗口。</div>
+
+<p><strong>3. 风控拦截与空结果必须分开</strong>。两者在 DOM 上完全一样——都没有 <code>div[data-sku]</code>——但含义相反：</p>
+
+<table><thead><tr><th>现象</th><th>含义</th><th>正确动作</th></tr></thead><tbody>
+<tr><td>页面含「访问频繁」/ 标题含「京东验证」</td><td>被风控拦截</td><td><strong>立即停手</strong>，等冷却窗口</td></tr>
+<tr><td>无拦截文案、确实没有商品</td><td>正常空结果</td><td>换关键词</td></tr>
+</tbody></table>
+
+<p>不分就会在风控状态下把剩余页数全打完，只会让冷却窗口更长。因此 <code>_SCRAPE_JS</code> 返回 <code>blocked</code> 标记，0 命中时先看它，被拦就抛 <code>RiskBlocked</code>，由 <code>main</code> 转成 <code>SystemExit</code>。</p>
+
+<p><strong>4. 会话失效单独一类</strong>：profile 被关、进程被杀时，playwright-cli 报错里含 "No such session" / "Target closed" / "Browser 'jd' is not open"，抛 <code>PageGone</code> 且<strong>不重试</strong>——重试一万次也是没，必须让人重开浏览器。<code>ensure_session()</code> 负责在浏览器进程被关掉后重开一次，Cookie 自动恢复。</p>
+
+<div class="ok"><strong>当前数据成果</strong>：<code>data/raw.jsonl</code> 352 条（两关键词 × 3 页），按 sku 去重后 279 个 sku，两关键词重叠 73 条——证明分页点击方案确实翻到了新内容（若 <code>page</code> 参数有效，重叠会是 95%）。</div>
 
 <hr>
 
@@ -220,23 +271,23 @@ def normalize_brand(title):
             return brand
     return None</code></pre>
 
-<p>归一后：联想 44 款、苹果 3 款、华硕 1 款、机械革命 1 款，另有 13 条白牌无品牌——这才是能写进报告的口径。</p>
+<p>归一后（279 条，仅全新 278）：<strong>联想 208、华硕 21、机械革命 9、惠普 7、苹果 5、神舟 2、小米 1、雷神 1</strong>，另有 <strong>24 条无品牌</strong>——全是 <code>UIG</code>/<code>极械</code> 这类白牌，标题里写的是「英特尔酷睿i9级」而非厂商名。这才是能写进报告的口径。</p>
 
 <p><strong>2. 型号抽取：方案说「可以利用 LLM」，本项目用规则</strong>。方案原文要求「品牌与型号」，「可以利用 LLM 从标题中提取品牌与型号」是<strong>可选</strong>建议。这里选规则而不是 LLM，理由三条：</p>
 <ul>
-<li>规则可复现、可测（<code>tests/test_clean.py</code> 里 15 条型号断言，LLM 输出没法断言）</li>
+<li>规则可复现、可测（<code>tests/test_clean.py</code> 里型号相关断言 40 余条，LLM 输出没法断言）</li>
 <li>离线可跑，不依赖网络与 API key（答辩现场断网也能重跑）</li>
 <li>笔记本型号的写法有强规律（字母 + 数字 + 可选版本词），规则命中率已经够</li>
 </ul>
 
-<p><code>extract_model()</code>（clean.py）的判定顺序是<strong>六步</strong>，顺序不能换：</p>
+<p><code>extract_model(title, brand, series)</code>（clean.py:337）的判定顺序是<strong>七步</strong>，顺序即优先级，不能换：</p>
 
 <pre><code># ① 苹果单独一条路：MacBook Air / Pro / Neo，可带两位代数
 _MODEL_APPLE = re.compile(r"(MacBook\s?(?:Air|Pro|Neo))(?:\s?(\d{2}))?", re.I)
 
-# ② 型号写在系列词**之后**：「联想拯救者Y9000P」
+# ② 型号写在系列词**之后**：「联想拯救者Y9000P」→ Y9000P；「小新Pro16」→ Pro16
 _MODEL_AFTER_SERIES  = r"(?:拯救者|小新|天选|暗影精灵|…)\s*([A-Za-z]{0,6}\s?\d{1,4}[A-Za-z]{0,3}\+?)"
-# ③ 型号写在系列词**之前**：「联想Y9000P拯救者」——两种排版都常见，都要试
+# ③ 型号写在系列词**之前**：「联想Y9000P拯救者」→ Y9000P（促销语不会长成"字母+数字"）
 _MODEL_BEFORE_SERIES = r"([A-Za-z]{1,6}\s?\d{2,4}[A-Za-z]{0,3}\+?)\s*(?:拯救者|小新|…)"
 
 # ④ 排除项（否则「16G 内存」「16英寸」会被当成型号）
@@ -246,82 +297,220 @@ _CAP_SUFFIX    = r"^\s?(?:G|T)B?"          # 紧跟 G/T/GB/TB 的是容量
 
 # ⑤ 单个数字只在后面跟版本词时才算型号（天选5 Pro、暗影精灵9 Plus）
 _VERSION_WORD = r"^\s?(Pro|Plus|Max|Air|Ultra|SE|S)\b"
-if cand.isdigit() and len(cand) < 3 and not _VERSION_WORD.match(tail):
+if cand.isdigit() and len(cand) &lt; 3 and not _VERSION_WORD.match(tail):
     continue          # 单个数字：不猜
-# ⑥ 尾字母归一：Y9000p → Y9000P
-_TAIL_LOWER = r"(?<=\d)([a-z])$"</code></pre>
 
-<p><strong>实测覆盖率 46/62 = 74%</strong>。没抽到的 16 条里，13 条是白牌（<code>UIG</code>/<code>极械</code>/<code>戴睿</code>，无品牌无系列，没有型号可抽），另 3 条标题里确实没写型号。抽不到的<strong>留空不猜</strong>——猜出来的型号会让「同型号均价」这张表变成噪声。</p>
+# ⑥ 首尾字母归一：Y9000p → Y9000P、y7000P → Y7000P
+_TAIL_LOWER = r"(?&lt;=\d)([a-z])$"
+_MODEL_HEAD = r"^[a-z]"</code></pre>
 
-<p>抽出来的型号实测值（可直接引用）：拯救者 Y9000P 11 款均价 15617（9999–32999）、R9000P 8 款 15187、Y7000P 10 款 11898、R7000P 3 款 11488、Y7000 2 款 10194；苹果 MacBookAir 2 款 7755；联想小新 Pro16 3 款 4523。</p>
+<p><strong>为什么第 ⑥ 步要归一<em>首</em>字母</strong>：只归一尾部会留下首字母小写的变体。标题里 <code>y7000P</code> / <code>Y7000P</code>、<code>r9000P</code> / <code>R9000P</code> 并存，不归一会把同一款拆成两行——实测 <code>y7000P</code> 3 条、<code>r9000P</code> 4 条各自成组，型号榜里多出两行假条目。</p>
 
-<p><strong>3. 成色分离：二手混排不处理，均价全失真</strong>。2026-12-16 那批 102 条里有 29 条二手（28%），二手均价 2019、全新 5326，<strong>差 2.6 倍</strong>。<code>parse_condition()</code>（clean.py:82）从标题与店铺名识别成色；品牌/系列/CPU/型号四个聚合<strong>只统计全新</strong>，成色对比单独出 <code>by_condition</code>。这条不守，品牌均价柱状图直接没法看。<br>
-（当前 62 条全是全新，所以 <code>by_condition</code> 只有一行——不是聚合写错了，是这批样本里没有二手。）</p>
+<h3>2.1 多型号链接必须剔除（2026-12-17 补）</h3>
 
-<p><strong>4. 容量归属：没有关键词就按档位</strong>。标题里「16G 1T」「16GB+512GB」都不写「内存/固态」字样。找关键词不可靠，可靠的是真实档位不重叠：内存只有 4/8/16/24/32/64 GB，硬盘只有 256/512/1024/2048 GB。<code>extract_spec()</code>（clean.py:191）把所有容量 token 统一折算成 GB，按 <code>4~128 → 内存，128~8192 → 硬盘</code>归属。抽不到就 None，绝不猜。</p>
+<div class="warn">207 条有 model 的行里，<strong>113 条标题并列多个型号</strong>（<code>拯救者Y7000P/Y9000P游戏本</code>）。这种是京东的<strong>通用链接</strong>，价格是最便宜那档配置的价，挂在标题里第一个型号名下会把该型号均价拉低。</div>
 
-<p><strong>5. 热度口径</strong>：同一张卡片上可能是「5万+条评价」「已售20万+」「400+人种草」三种之一，可信度不同。<code>parse_heat()</code>（clean.py:134）返回 <code>(数值, 口径)</code> 两元组，库里存 <code>heat</code> + <code>heat_kind</code> 两列；散点图副标题写明「优先取评价数，缺失时退回销量」——口径不写明，纵轴含义就是假的。</p>
+<table><thead><tr><th>型号</th><th>剔除前</th><th>剔除后</th></tr></thead><tbody>
+<tr><td>Y7000P</td><td>47 条 / 10730（<strong>40 条是通用链接</strong>）</td><td>24 条 / <strong>12503</strong></td></tr>
+<tr><td>R7000P</td><td>10 条 / 11520</td><td>5 条 / 12133</td></tr>
+<tr><td>Y9000P</td><td>52 条 / 15783</td><td>38 条 / <strong>17988</strong></td></tr>
+</tbody></table>
 
-<p><strong>清洗报告</strong>（raw 62 → clean 62）：</p>
+<p><code>is_multi_model(title, vocab)</code>（clean.py:324）三个判据，按可靠性排序：</p>
 
-<pre><code>raw=62  drop_no_title=0  drop_no_price=0  drop_out_of_range=0
-drop_dup_sku=0  no_brand=13  no_model=16  used=0  new=62
-heat_eval=3  heat_sold=59  heat_none=0
-clean=62</code></pre>
+<ol>
+<li><strong>斜杠并列</strong>（<code>A/B</code>）：<code>拯救者Y7000P/Y9000P</code>、<code>小新Pro16/小新16</code>、<code>Y7000P/X</code>、<code>天选7pro/6/5/4/3</code>。必须排除硬件串：<code>RTX5060/5070</code>（显卡）、<code>i7-13650HX/14700HX</code>（CPU）、<code>5050/5060/3050</code>（光秃秃四位数字是显卡）。排除手段是三条正则：<code>_HW_BEFORE</code> 看斜杠串前面是不是 <code>RTX/GTX/i7/R7</code>；<code>cpu_spans</code> 把 CPU 斜杠串整段跳过；<code>_RUN_CAP</code>/<code>_RUN_YEAR</code> 剔掉 <code>16G</code>/<code>2024</code> 这类非型号 token</li>
+<li><strong>系列词表回判</strong>：<code>拯救者Y9000P冰魄白R9000P</code> 这种连写没有斜杠，必须先知道该系列存在 <code>R9000P</code> 才能发现标题里有第二个型号。词表从<strong>第一遍</strong>抽出的型号建，所以 <code>clean()</code> 是两阶段</li>
+<li><strong>词边界必需</strong>：<code>Y7000</code> 是 <code>Y7000P</code> 的子串，不带 <code>(?&lt;![A-Z0-9])</code>/<code>(?![A-Z0-9])</code> 会把单型号标题误判成两个型号——实测误判率从 47% 降到 0</li>
+</ol>
 
-<p>去重按 <code>sku</code>：这次 62 条在抓取阶段就已按 sku 跨页去重（<code>search_keyword</code> 内部做），所以 <code>drop_dup_sku=0</code>；2026-12-16 那批 120 条是清洗层去重的，当时剔了 17 条。无品牌 13 条保留（白牌机也是市场的一部分，成色与价格分析仍可用）。</p>
+<pre><code>def _multi_by_vocab(title: str, vocab) -&gt; bool:
+    """词表判据：带词边界，否则 Y7000 会被当成 Y7000P 的子串。"""
+    if not vocab or len(vocab) &lt; 2:
+        return False
+    up = title.upper()
+    hits = [x for x in vocab
+            if re.search(r"(?&lt;![A-Z0-9])%s(?![A-Z0-9])" % re.escape(x.upper()), up)]
+    # 互为子串的命中只留最长的那个，否则 Y7000P 会同时"命中" Y7000
+    uniq = [x for x in sorted(hits, key=len, reverse=True)
+            if not any(y != x and x.upper() in y.upper() for y in hits)]
+    return len(uniq) &gt;= 2</code></pre>
+
+<p><strong>被剔除的行 model 置 None 但行保留</strong>：它对 <code>by_brand</code>/<code>by_keyword</code>/散点图仍是有效样本，只是不参与型号维度的聚合。<code>clean_report.model_multi</code> 记录剔除条数（实测 <strong>75</strong>）。</p>
+
+<h3>2.2 中文型号词：白名单，不用通用正则</h3>
+
+<p><code>魔霸10</code>/<code>枪神10</code>/<code>战66</code>/<code>斗战者战7000</code>/<code>破晓6</code> 是真型号，但没有「字母+数字」结构，前六步都抓不到。走白名单（<code>_CN_MODEL_WORDS</code>，clean.py:415）。</p>
+
+<div class="warn"><strong>通用正则不可用</strong>：实测「中文 2-4 字 + 数字」能命中 28 条，其中 <strong>17 条是噪声</strong>——<code>联想25</code> 是 25 款、<code>冰魄白32</code> 是 32G 内存、<code>标压锐龙7</code> 是 CPU、<code>记本电脑32</code> 是截断的标题。<strong>噪声率 61%</strong>。</div>
+
+<p>白名单的收录标准只有一条：<strong>该数字不可能是屏幕尺寸</strong>。</p>
+
+<ul>
+<li>魔霸只有 16/18 英寸 → <code>魔霸10</code> 的 10 一定是代次 → <strong>收</strong></li>
+<li>小新有 14/15/16 英寸 → <code>小新16</code> 的 16 无法与尺寸区分 → <strong>不收</strong></li>
+</ul>
+
+<p>这条标准让白名单只覆盖 18 条，但<strong>零误判</strong>。当前收录：<code>魔霸新锐</code>/<code>魔霸</code>/<code>枪神</code>/<code>斗战者战</code>/<code>异能者</code>/<code>破晓</code>/<code>战</code>/<code>天选</code>。</p>
+
+<p>两个实现细节，不写就出错：</p>
+
+<ul>
+<li><strong>长词在前</strong>：<code>魔霸新锐</code> 必须先于 <code>魔霸</code> 匹配，否则 <code>魔霸新锐2026</code> 被切成 <code>魔霸</code> + 空</li>
+<li><strong>组合形态单独处理</strong>：<code>来酷斗战者 战7000</code> 中间有空格，白名单只匹配到后半截 <code>战7000</code>，需 <code>_CN_COMPOSITE = r"斗战者\s*战\s?\d+"</code> 给出完整词形</li>
+</ul>
+
+<h3>2.3 覆盖率：148/279 = 53%，不能和旧 74% 直接比</h3>
+
+<p>剔除多型号后 <strong>148/279 = 53%</strong> 的行走进了型号维度（131 条无 model、75 条是多型号链接、24 条无品牌、其余是规则抓不到的）。</p>
+
+<div class="note"><strong>这个数字不能和旧的 74% 直接比</strong>——旧口径把 75 条通用链接也算成「抽到了型号」，分母里混着不该参与型号比较的行。按「能不能做型号维度比较」这个真实目标衡量：148 条单一型号样本 <strong>强于</strong>旧口径 207 条（其中 113 条是通用链接）。</div>
+
+<p>抽不到的<strong>留空不猜</strong>——猜出来的型号会让「同型号均价」这张表变成噪声。</p>
+
+<p>剔除后抽出来的型号实测值（可直接引用）：</p>
+
+<table><thead><tr><th>品牌</th><th>系列</th><th>型号</th><th>在售数</th><th>均价</th><th>价格区间</th></tr></thead><tbody>
+<tr><td>华硕</td><td>ROG</td><td>枪神10</td><td>2</td><td><strong>29499</strong></td><td>25499–33499</td></tr>
+<tr><td>华硕</td><td>ROG</td><td>魔霸10</td><td>3</td><td>18099</td><td>15399–22399</td></tr>
+<tr><td>联想</td><td>拯救者</td><td>Y9000P</td><td><strong>38</strong></td><td>17988</td><td>9999–48999</td></tr>
+<tr><td>联想</td><td>拯救者</td><td>R9000P</td><td>15</td><td>15785</td><td>12499–23788</td></tr>
+<tr><td>联想</td><td>拯救者</td><td>Y7000P</td><td>24</td><td>12503</td><td>6969–17499</td></tr>
+<tr><td>联想</td><td>拯救者</td><td>R7000P</td><td>5</td><td>12133</td><td>11088–13499</td></tr>
+<tr><td>联想</td><td>拯救者</td><td>Y7000X</td><td>10</td><td>11843</td><td>9988–13499</td></tr>
+<tr><td>联想</td><td>拯救者</td><td>Y7000</td><td>6</td><td>10188</td><td>9663–10599</td></tr>
+<tr><td>联想</td><td>来酷</td><td>斗战者战7000P</td><td>2</td><td>10494</td><td>9488–11499</td></tr>
+</tbody></table>
+
+<p><strong>3. 成色分离：二手混排不处理，均价全失真</strong>。2026-12-16 那批 102 条里有 29 条二手（28%），二手均价 2019、全新 5326，<strong>差 2.6 倍</strong>。<code>parse_condition()</code>（clean.py:85）从标题与店铺名识别成色；品牌/系列/CPU/型号四个聚合<strong>只统计全新</strong>，成色对比单独出 <code>by_condition</code>。这条不守，品牌均价柱状图直接没法看。<br>
+（当前 279 条里 278 条全新、1 条二手，所以 <code>by_condition</code> 只有两行——不是聚合写错了，是这批样本里二手极少。京东「笔记本电脑」搜索结果默认排序基本只出全新，二手比例随采样窗口剧烈波动，<strong>不能当稳定结论用</strong>。）</p>
+
+<p><strong>4. 容量归属：没有关键词就按档位</strong>。标题里「16G 1T」「16GB+512GB」都不写「内存/固态」字样。找关键词不可靠，可靠的是真实档位不重叠：内存只有 4/8/16/24/32/64 GB，硬盘只有 256/512/1024/2048 GB。<code>extract_spec()</code>（clean.py:472）把所有容量 token 统一折算成 GB，按 <code>4~128 → 内存，128~8192 → 硬盘</code>归属。抽不到就 None，绝不猜。</p>
+
+<p><strong>5. 热度口径</strong>：同一张卡片上可能是「5万+条评价」「已售20万+」「400+人种草」三种之一，可信度不同。<code>parse_heat()</code>（clean.py:137）返回 <code>(数值, 口径)</code> 两元组，库里存 <code>heat</code> + <code>heat_kind</code> 两列；散点图副标题写明「优先取评价数，缺失时退回销量」——口径不写明，纵轴含义就是假的。</p>
+
+<table><thead><tr><th>卡片文本</th><th>口径</th><th>可信度</th><th>本批 279 条里的条数</th></tr></thead><tbody>
+<tr><td><code>5万+条评价</code></td><td>评价数</td><td>最可靠（真实评价条数）</td><td><strong>5 条</strong></td></tr>
+<tr><td><code>已售20万+</code></td><td>销量</td><td><strong>主口径</strong></td><td><strong>272 条</strong></td></tr>
+<tr><td><code>400+人种草</code></td><td>互动数</td><td>兜底</td><td>0 条</td></tr>
+<tr><td>（都没有）</td><td>缺失</td><td>—</td><td>2 条</td></tr>
+</tbody></table>
+
+<p>两种口径的量级不可比：评价数 5 万–20 万，销量 10–100 万，同一张图里混着看会误判。</p>
+
+<p><strong>清洗报告</strong>（raw 352 → clean 279）：</p>
+
+<pre><code>raw=352  drop_no_title=0  drop_no_price=0  drop_out_of_range=0
+drop_dup_sku=73  no_brand=24  no_model=131  model_multi=75
+used=1  new=278
+heat_eval=5  heat_sold=272  heat_none=2
+clean=279</code></pre>
+
+<p>去重按 <code>sku</code>：raw 352 条跨关键词重叠 73 条，清洗层剔掉后 <code>drop_dup_sku=73</code>、clean 279。无品牌 24 条保留（白牌机也是市场的一部分，成色与价格分析仍可用）。</p>
 
 <p><strong>验证清洗</strong>：拿 3 条真实标题（含二手、含 ThinkPad 系列、含「16G 1T」）跑一遍各解析函数，看归一结果对不对。</p>
 
 <hr>
 
-<h1>第 4 步：存进数据库（三张表与幂等写入）</h1>
+<h1>第 4 步：存进数据库（四张表与幂等写入）</h1>
 
-<p><strong>目标</strong>：清洗后的表写入数据库。三张表各司其职：</p>
+<p><strong>目标</strong>：清洗后的表写入数据库。四张表各司其职：</p>
 
-<pre><code>-- 主表：jd_item。主键 sku，幂等 upsert——同一 sku 重复抓不会产生重复行。
+<pre><code>-- 主表：jd_item。UNIQUE(sku)，幂等 upsert——同一 sku 重复抓不会产生重复行。
 --       首次出现 INSERT，再次出现 UPDATE（价格变了会覆盖，热度变了会覆盖）
 CREATE TABLE IF NOT EXISTS jd_item (
-    sku TEXT PRIMARY KEY, title TEXT, url TEXT,
-    price REAL, brand TEXT, series TEXT, model TEXT, cpu TEXT,
-    ram_gb INTEGER, disk_gb INTEGER,
-    condition TEXT,   -- 全新 / 二手
-    heat INTEGER, heat_kind TEXT,   -- 热度数值 + 口径（评价数/销量）
-    spec_raw TEXT, store TEXT, keyword TEXT, fetched_at TEXT NOT NULL
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    sku TEXT, keyword TEXT NOT NULL, title TEXT NOT NULL,
+    price REAL, shop TEXT,
+    condition TEXT,                     -- 全新 / 二手
+    heat INTEGER, heat_kind TEXT,       -- 热度数值 + 口径（评价数/销量）
+    brand TEXT, series TEXT,
+    model TEXT,                         -- 型号（厂商内部代号），2026-12-17 升级新增
+    cpu TEXT, ram_gb INTEGER, ssd_gb INTEGER, screen_in REAL,
+    href TEXT, page INTEGER,
+    fetched_at TEXT NOT NULL,
+    UNIQUE(sku)
 )
 
--- 无 sku 兜底表：个别卡片没有 data-sku（活动位/推荐位），
---       主键改为哈希(title+price+keyword)，保证「同一商品只存一次」
+-- 无 sku 兜底表：个别卡片没有 data-sku（活动位/推荐位）。
+--       主键改为 UNIQUE(title, price)，保证「同一商品只存一次」
 CREATE TABLE IF NOT EXISTS jd_item_nosku (
-    id TEXT PRIMARY KEY,   -- sha256(title|price|keyword) 前 16 位
-    title TEXT, price REAL, keyword TEXT, fetched_at TEXT NOT NULL
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    title TEXT NOT NULL, price REAL NOT NULL, keyword TEXT,
+    shop TEXT, brand TEXT, fetched_at TEXT NOT NULL,
+    UNIQUE(title, price)
 )
 
 -- 价格历史表：主键 (sku, fetched_date)，按采集日追加。
 --       同一采集日内重复抓只保留最后一次（ON CONFLICT DO UPDATE），
 --       日粒度走势不需要区分同一天内的抖动
 CREATE TABLE IF NOT EXISTS jd_price_history (
-    sku TEXT NOT NULL, fetched_date TEXT NOT NULL,
+    sku TEXT NOT NULL,
+    fetched_date TEXT NOT NULL,         -- 采集日 YYYY-MM-DD
     title TEXT, price REAL, condition TEXT,
+    heat INTEGER, heat_kind TEXT,
+    brand TEXT, series TEXT, model TEXT,
+    fetched_at TEXT NOT NULL,           -- 精确到秒的采集时间
     PRIMARY KEY (sku, fetched_date)
+)
+
+-- sku ↔ 关键词 多对多：同一商品会同时出现在两个搜索结果里。
+--       主键 (sku, keyword) 保证同一组合只存一行
+CREATE TABLE IF NOT EXISTS jd_item_keyword (
+    sku TEXT NOT NULL, keyword TEXT NOT NULL, fetched_at TEXT NOT NULL,
+    PRIMARY KEY (sku, keyword)
 )</code></pre>
 
 <p><strong>写入策略</strong>：</p>
 
 <ul>
-<li><code>upsert_items(df)</code> —— 写 jd_item 与 jd_item_nosku，主键冲突时 UPDATE，幂等可重复跑。</li>
-<li><code>insert_price_history(df)</code> —— 只追加按 <code>fetched_date</code>（采集日）分组的历史，回答「这台机器这几天价格怎么变」。</li>
+<li><code>upsert_items(df, fetched_at, keyword_pairs)</code> —— 写 jd_item、jd_item_nosku 与关系表，主键冲突时 UPDATE，幂等可重复跑。</li>
+<li><code>insert_price_history(df, fetched_at)</code> —— 只追加按 <code>fetched_date</code>（采集日）分组的历史，回答「这台机器这几天价格怎么变」。</li>
 <li><code>_migrate(conn)</code> —— 老库补列。加 <code>model</code> 这类新字段时，已有 <code>jd.db</code> 不会自动多出一列，<code>CREATE TABLE IF NOT EXISTS</code> 也不会改已存在的表。做法是读 <code>PRAGMA table_info</code> 比对 <code>_MIGRATIONS</code>，缺哪列就 <code>ALTER TABLE ... ADD COLUMN</code>。<strong>升级字段必须写迁移，否则老库直接报 "no such column: model"</strong>。</li>
 <li><strong>为什么必须有历史表</strong>：只存 jd_item 快照，昨天 7999、今天 7699 在库里查不出来，价格走势无从谈起。历史表是「价格变化」这个业务问题的答案。</li>
 </ul>
+
+<h3>4.1 跨关键词归属：单值 <code>keyword</code> 列装不下</h3>
+
+<div class="warn"><strong>2026-12-17 实测发现的数据模型缺陷，症状很隐蔽：279 条写进库只剩 278 条。</strong></div>
+
+<p>同一个商品会同时出现在「笔记本电脑」与「游戏本」两个搜索结果里（实测 <strong>73/279 条</strong>，价格零差异，只有 14 条标题渲染不同）。<code>jd_item.keyword</code> 是单值列，清洗去重时只能保留首次命中的那个关键词。后果有三层：</p>
+
+<ol>
+<li><strong><code>by_keyword</code> 少算</strong>：73 个游戏本商品被记成笔记本电脑，游戏本只剩 104 条（实际 178）</li>
+<li><strong>陈旧行清理误删</strong>：<code>ON CONFLICT(sku) DO UPDATE</code> 原先不更新 <code>keyword</code> 列，商品带着旧关键词；随后按关键词清理时它不在本轮该关键词的列表里，被当成陈旧行删掉。这就是 279→278 的来源</li>
+<li><strong>重跑无法自愈</strong>：第二次跑同一份数据反而补齐了，因为第一次已把 keyword 列改对——这个「跑两次才好」的症状最容易被当成偶发</li>
+</ol>
+
+<p><strong>修法</strong>（不是绕过，是补关系表）：</p>
+
+<ul>
+<li>新增 <code>jd_item_keyword(sku, keyword, fetched_at)</code>，主键 <code>(sku, keyword)</code>，存多对多关系</li>
+<li><code>clean.py</code> 在 <strong>drop_duplicates 之前</strong>抽出全部 <code>(sku, keyword)</code> 组合写进清洗报告（<code>report["sku_keyword_pairs"]</code>）。去重后就只剩一个关键词，再抽就晚了</li>
+<li><code>upsert_items(df, fetched_at, keyword_pairs)</code> 用全组合写关系表；<code>ON CONFLICT</code> 同时更新 <code>keyword</code> 列</li>
+<li>陈旧行清理判据改为 <code>NOT EXISTS (SELECT 1 FROM jd_item_keyword WHERE sku=...)</code>，不再看单值列</li>
+<li><code>by_keyword</code> 从关系表连表聚合，一个 sku 在两个关键词下各计一次</li>
+</ul>
+
+<p>修复后实测：<code>jd_item</code> 279 行、关系表 游戏本 178 / 笔记本电脑 174、<code>by_keyword</code> 游戏本 178 条均价 13038、笔记本电脑 173 条均价 9440。<code>tests/test_clean.py</code> 新增 9 条用例锁死这个行为（含「单关键词重跑不误删」）。</p>
+
+<h3>4.2 快照表要清旧行，历史表也要按天收尾</h3>
+
+<p><strong><code>jd_item</code> 是快照表，不是累计表。</strong>京东每页排序会变，本轮与上轮只部分重叠，不清理就会同时躺着两个时刻的价格，聚合与出图把它们当同一时刻算，均价与排名全失真。实测踩过：181 行里 96 行是上一轮的陈旧值。</p>
+
+<p><strong>历史表同样要按天收尾。</strong><code>jd_price_history</code> 主键是 <code>(sku, fetched_date)</code>，但「同一天只留最后一次」原先只对<strong>同一 sku</strong> 生效。当天早些时候采到、本轮被快照清理掉的 sku，它的旧行会留在当天历史里：</p>
+
+<div class="warn">实测踩过：快照 279 行，当天历史 <strong>373 行</strong>，多出的 94 行全是前几轮的幽灵行。<code>price_trend</code> 当天的在售数因此变成 344（应为 278），均价一起失真。</div>
+
+<p>修法：<code>insert_price_history()</code> 写完后调 <code>_purge_history_day()</code>，删掉「该采集日 + 不在本轮 sku 列表」的行。<strong>只在同一天内生效</strong>，跨日历史一行不动——不同采集日各留一行是历史表的核心语义。分块 500 条避开 SQLite 绑定参数上限。</p>
 
 <p><strong>验证存储</strong>：抓 1 条数据，跑 upsert + insert_history，再跑一次，查库：jd_item 仍 1 行（幂等），jd_price_history 是 2 行（两次采集各留一条）。</p>
 
 <hr>
 
-<h1>第 5 步：出图（8 张图 + 离线化）</h1>
+<h1>第 5 步：出图（9 张图 + 离线化）</h1>
 
-<p><strong>目标</strong>：把聚合结果画成 8 张图。课题三的核心结论是「比价」——全新/二手对比、品牌价位、<strong>型号价位</strong>、配置与性价比，所以每张图都为「对比」服务。</p>
+<p><strong>目标</strong>：把聚合结果画成 9 张图。课题三的核心结论是「比价与监控」——全新/二手对比、品牌价位（按渠道拆）、<strong>型号价位</strong>、配置与性价比、跨日降价，所以每张图都为「对比」或「变化」服务。</p>
 
 <p><strong>1. 散点图：对数轴是必须的</strong>。热度是长尾分布：中位数 1 万、最高 100 万，跨两个数量级。线性轴下 90% 的点挤在底部一条线上，图等于废掉——y 轴必须 <code>type_="log"</code>。这是「先看数据分布再选轴」的直接教训。</p>
 
@@ -340,17 +529,68 @@ CREATE TABLE IF NOT EXISTS jd_price_history (
             subtitle="热度优先取评价数，缺失时退回销量；已剔除二手与价格缺失"), ...)
     return scatter</code></pre>
 
-<p><strong>3. 其余七张</strong>：</p>
+<p><strong>3. 其余八张</strong>：</p>
 
 <ul>
-<li><code>render_brand_bar</code> —— 各品牌全新均价 + 款数对比（只统计全新，见第 3 步成色分离）。</li>
-<li><code>render_model_bar</code> —— <strong>型号均价横向柱</strong>：品牌 + 系列 + 型号三段标签，按均价降序。这是「同系列里哪款贵」的直接答案，也是升级后新增的最有决策价值的一张。</li>
-<li><code>render_series_spread</code> —— <strong>同系列价差堆叠柱</strong>：最低价打底 + 价差堆上去，一眼看出「同一产品线里最贵和最便宜差多少」。实测：拯救者 6 个型号价差 27300 元，MacBook 2 个型号价差 3570 元，小新 2 个型号价差 595 元——价差幅度本身就是定位信息。</li>
-<li><code>render_keyword_bar</code> —— 两关键词的价格结构对比（均价 + 最低 + 最高）。<strong>只有一个关键词时返回空串</strong>，这不是 bug，是数据不足的正常降级。</li>
-<li><code>render_ram_pie</code> —— 内存档位分布（4/8/16/24/32/64 GB），回答「主流配置是哪档」。</li>
-<li><code>render_value_top</code>（analyze.py:99）—— 性价比 TOP12：不是简单「最便宜」，而是<strong>每 GB 硬盘 + 每 GB 内存的价格</strong>排序，同价位下配置越高越靠前。口径写在图注里。</li>
-<li><code>render_price_trend</code> —— 按采集日的价格走势。只有 1 个采集日时返回 1 行，走势图降级为空串，图注写明原因（数据不足）。</li>
+<li><code>render_brand_bar</code>（analyze.py:66）—— 各品牌均价对比，<strong>按渠道拆成三组柱</strong>：全量均价 / 自营均价 / 第三方均价，副标题写明各品牌自营占比。为什么要拆见下。</li>
+<li><code>render_model_bar</code>（analyze.py:180）—— <strong>型号均价横向柱</strong>：品牌 + 系列 + 型号三段标签，按均价降序，只统计在售数≥2 的型号。这是「同系列里哪款贵」的直接答案。</li>
+<li><code>render_series_spread</code>（analyze.py:244）—— <strong>同系列价差堆叠柱</strong>：最低价打底 + 价差堆上去，一眼看出「同一产品线里最贵和最便宜差多少」。实测：拯救者 8 个型号价差 <strong>42030</strong> 元（6969–48999），ROG 3 个型号价差 18100，天选 4 个型号 10590，MacBook 2 个 3570，小新 3 个 2899——价差幅度本身就是定位信息。</li>
+<li><code>render_keyword_bar</code>（analyze.py:270）—— 两关键词的价格结构对比（均价 + 最低 + 最高）。<strong>只有一个关键词时返回空串</strong>，这不是 bug，是数据不足的正常降级。</li>
+<li><code>render_ram_pie</code>（analyze.py:99）—— 内存档位分布（4/8/16/24/32/64 GB），回答「主流配置是哪档」。</li>
+<li><code>render_value_top</code>（analyze.py:118）—— 高性价比 TOP12：热度高于中位数、价格低于中位数，按热度降序。口径写在图注里。</li>
+<li><code>render_price_trend</code>（analyze.py:147）—— 按采集日的均价走势。<strong>只有 1 个采集日时返回空串</strong>，图注写明原因（数据不足）。</li>
+<li><code>render_price_change</code>（analyze.py:212）—— <strong>跨日降价榜</strong>，见 5.2。</li>
 </ul>
+
+<h3>5.1 品牌均价必须按渠道拆开</h3>
+
+<div class="warn"><strong>全量口径的品牌均价排名是渠道构成造成的假象。</strong>全量口径：华硕 13790 &gt; 联想 11535 &gt; 惠普 9552 &gt; 神舟 8849 &gt; 机械革命 7359 &gt; 苹果 6604。但华硕 21 条里 <strong>16 条是 ROG 京东自营旗舰店（自营占比 76%）</strong>，联想 208 条里只有 29 条自营（14%）。自营卖高配、第三方卖老款低配，只比第三方时华硕 <strong>7587</strong>、联想 11054——<strong>华硕反而便宜 31%</strong>。同一份数据两个相反结论差 51 个百分点。</div>
+
+<p><code>by_brand</code> 因此带 <code>自营数</code>/<code>自营均价</code>/<code>第三方均价</code>/<code>自营占比</code> 四列，<code>brand_bar.html</code> 按渠道拆成三组柱。实测：</p>
+
+<table><thead><tr><th>品牌</th><th>在售数</th><th>全量均价</th><th>自营占比</th><th>自营均价</th><th>第三方均价</th></tr></thead><tbody>
+<tr><td>华硕</td><td>21</td><td>13790</td><td><strong>76%</strong></td><td>15729</td><td><strong>7587</strong></td></tr>
+<tr><td>联想</td><td>208</td><td>11535</td><td>14%</td><td>14504</td><td>11054</td></tr>
+<tr><td>惠普</td><td>7</td><td>9552</td><td>14%</td><td>5014</td><td>10308</td></tr>
+<tr><td>神舟</td><td>2</td><td>8849</td><td>0%</td><td>—</td><td>8849</td></tr>
+<tr><td>机械革命</td><td>9</td><td>7359</td><td>11%</td><td>7224</td><td>7376</td></tr>
+<tr><td>苹果</td><td>5</td><td>6604</td><td><strong>100%</strong></td><td>6604</td><td>—</td></tr>
+</tbody></table>
+
+<p><code>render_brand_bar</code> 的副标题必须写明自营占比，读者才知道这三组柱为什么差这么远——不写就是把渠道差异当成品牌定价差异。</p>
+
+<h3>5.2 跨日降价榜：方案要求的「监控」</h3>
+
+<p>方案原文是「比价<strong>与监控</strong>」。比价是同一时刻不同商品的价格对比，监控是同一商品在不同时刻的价格变化——后者此前完全缺失：<code>price_trend</code> 只画均价一条线，看不出「哪一款在降」。</p>
+
+<pre><code>WITH ranked AS (
+    SELECT sku, title, price, fetched_date,
+           ROW_NUMBER() OVER (PARTITION BY sku ORDER BY fetched_date DESC) rn
+    FROM jd_price_history WHERE condition='全新' AND price IS NOT NULL),
+     last2 AS (
+    SELECT sku, title,
+           MAX(CASE WHEN rn=1 THEN price END) 现价,
+           MAX(CASE WHEN rn=2 THEN price END) 前价,
+           MAX(CASE WHEN rn=1 THEN fetched_date END) 现采集日,
+           MAX(CASE WHEN rn=2 THEN fetched_date END) 前采集日
+    FROM ranked WHERE rn&lt;=2 GROUP BY sku)
+SELECT sku, title, 前价, 现价,
+       ROUND(现价-前价,0) 价差,
+       ROUND(100.0*(现价-前价)/前价,1) 涨跌幅,
+       前采集日, 现采集日
+FROM last2
+WHERE 前价 IS NOT NULL AND 现价 IS NOT NULL
+ORDER BY 价差 ASC</code></pre>
+
+<p><strong>三个设计决定</strong>：</p>
+
+<ol>
+<li><strong>只比最近两个采集日</strong>，不做「首末对比」。跨多日会被中间断采污染——某天没采到是缺失，不是价格变了</li>
+<li><strong><code>前价 IS NOT NULL</code> 是硬条件</strong>：只在一天出现过的 sku 不进榜（新上架/下架的都没有「前价」，硬凑会算出 +∞ 涨跌幅）</li>
+<li><strong>单日时返回空表，不出图</strong>。<code>render_price_change</code> 返回空串，<code>main</code> 打一行「降价榜跳过：需同一商品在两个采集日都有记录」。<strong>这是正常状态，不是错误</strong></li>
+</ol>
+
+<div class="ok"><strong>已验证</strong>：临时库注入第二个采集日（279 行），<code>price_change</code> 出 278 行，最高降幅 <strong>1573 元（-6.7%）</strong>，<code>price_change.html</code> 引用本地 echarts。生产库仍是单日，图按设计降级为空。</div>
 
 <p><strong>离线化（断网也能打开）</strong>：图表依赖本地 <code>assets/echarts.min.js</code>，不能走 CDN。<code>common/chart_export.py</code> 会把 CDN 的 echarts 重写到本地，跑完检查 <code>output/</code> 下是否有 <code>assets/echarts.min.js</code> 与各图 HTML。断网时双击图打开，能渲染才算成功——这是汇报现场的真实条件。</p>
 
@@ -363,13 +603,75 @@ CREATE TABLE IF NOT EXISTS jd_price_history (
 <p><code>main.run_once()</code>（main.py:67）的第 0 步：</p>
 
 <pre><code>log.info("[0/4] 检查登录态")
+# 浏览器进程可能被用户关掉或机器重启；先重开一次（登录凭据常驻 .jdprofile2）
+fetcher.ensure_session()
 if not fetcher.is_logged_in():
-    raise SystemExit("未检测到京东登录态。请先在内置浏览器里登录，"
-                     "否则搜索页会返回「访问频繁」空页。")</code></pre>
+    raise SystemExit("未检测到京东登录态。请用浏览器登录一次京东，"
+                     "登录凭据会常驻 .jdprofile2；否则搜索页会返回"
+                     "「访问频繁」空页。")
+log.info("      已登录")</code></pre>
 
-<p><code>is_logged_in()</code>（fetcher.py:100 附近）的判据是页面上有「我的订单」且<strong>不</strong>出现「你好，请登录」——两个条件缺一不可，只查前者会被登录页上的导航栏骗过。检测失败直接退出并说清怎么修，比带着空数据往下跑好得多。</p>
+<p><code>is_logged_in()</code>（fetcher.py:163）的判据是<strong>浏览器会话里有京东的登录凭据 Cookie</strong>（<code>unick</code>/<code>sdtoken</code>/<code>_pst</code>/<code>thor</code> 任一命中）：</p>
 
-<p><strong>会话中途失效</strong>：profile 被关、进程被杀 → playwright-cli 报 "No such session" / "Target closed" → <code>_eval_json</code> 返回 None 或抛 <code>PageGone</code>。<code>PageGone</code> 在重试列表里<strong>排除</strong>（不重试）——重试一万次也是没，必须让人重开浏览器。</p>
+<pre><code>_LOGIN_COOKIES = ("unick", "sdtoken", "_pst", "thor")
+
+def is_logged_in() -&gt; bool:
+    cookies = _cookie_map(_cli("cookie-list", "--domain=jd.com"))
+    hit = [n for n in _LOGIN_COOKIES if cookies.get(n)]
+    if hit:
+        log.debug("登录凭据 Cookie：%s", "、".join(hit))
+        return True
+    log.warning("未找到登录凭据 Cookie（需要 %s 中任一）", "、".join(_LOGIN_COOKIES))
+    return False</code></pre>
+
+<p><strong>为什么不用页面文案</strong>：早期实现查正文里的「我的订单」，那个文案只出现在搜索页顶部导航，京东首页的 <code>innerText</code> 取不到，判据跟着「当前停在哪个页面」漂移，产生假阴性。Cookie 是浏览器级状态，与当前页面无关。注意 <code>document.cookie</code> 读不到 httpOnly，必须走 <code>cookie-list</code>。</p>
+
+<p><strong>为什么先 <code>ensure_session()</code></strong>：scheduler 每天定时跑时浏览器多半没开着。<code>ensure_session()</code> 探一次 <code>eval</code>，抛 <code>PageGone</code> 就用 <code>--profile .jdprofile2 --headed</code> 重开，Cookie 自动恢复。没有这一步，定时任务只能记一行 error。</p>
+
+<p><strong>会话中途失效</strong>：profile 被关、进程被杀 → playwright-cli 报 "No such session" / "Target closed" / "Browser 'jd' is not open" → 抛 <code>PageGone</code>。<code>PageGone</code> 在 tenacity 的重试列表里<strong>排除</strong>（<code>retry_if_not_exception_type</code>）——重试一万次也是没，必须让人重开浏览器。</p>
+
+<h3>6.1 运行健康层：SystemExit 发生在写 result.json 之前</h3>
+
+<div class="warn"><strong>这是一个只有调度跑起来几天才会暴露的缺陷。</strong>未登录时 <code>main</code> 走 <code>raise SystemExit</code>，而 <code>SystemExit</code> 发生在写 <code>result.json</code> <strong>之前</strong>——于是 <code>result.json</code> 停在上次成功那天，调度器看起来「在跑」，实际已经空转好几天。外部没有任何地方能看到「需要人工登录」这个信号。</div>
+
+<p><code>health.py</code> 把「为什么没采到」落成<strong>独立文件</strong>（不依赖 <code>result.json</code> 是否被写过），写进 <code>output/run_status.json</code>：</p>
+
+<table><thead><tr><th>字段</th><th>含义</th></tr></thead><tbody>
+<tr><td><code>last_result</code></td><td><code>ok</code> / <code>blocked</code></td></tr>
+<tr><td><code>consecutive_failures</code></td><td>连续失败次数。<strong>连续 3 次才置 <code>blocked</code></strong>——1 次可能是偶发（浏览器刚启动、Cookie 还没生效）</td></tr>
+<tr><td><code>blocked</code> / <code>blocked_since</code></td><td>是否已确认被挡住，以及从什么时候开始</td></tr>
+<tr><td><code>kind</code></td><td><code>login</code>（只能人工处理）/ <code>risk</code>（等冷却可能自愈）/ <code>error</code>（异常）</td></tr>
+<tr><td><code>last_ok_at</code> / <code>item_count</code></td><td>上次成功的时间与条数</td></tr>
+</tbody></table>
+
+<pre><code>BLOCKED_ALERT_THRESHOLD = 3     # 连续失败 3 次才算「需要人工介入」
+
+def record_ok(item_count: int = 0) -&gt; dict:
+    """本轮采集成功。清掉失败计数——恢复了就不该继续报警。"""
+
+def record_blocked(reason: str, kind: str = "login") -&gt; dict:
+    """本轮被挡住。累计失败次数，达到阈值就置 blocked。
+    kind 区分两种原因：login 需要人去浏览器登录，调度器无法自愈；
+    risk 是风控，等冷却窗口过去可能自己好。"""</code></pre>
+
+<p><strong>两条失败路径都要在 <code>raise SystemExit</code> 之前落状态</strong>（main.py:84、103）：</p>
+
+<pre><code>if not fetcher.is_logged_in():
+    health.record_blocked("未检测到京东登录态", kind="login")
+    raise SystemExit(...)
+
+except fetcher.RiskBlocked as exc:
+    health.record_blocked(f"风控拦截：{exc}", kind="risk")
+    raise SystemExit(...)
+
+fetcher.save_raw(all_rows)
+health.record_ok(len(all_rows))          # 成功入库后清零</code></pre>
+
+<p><code>kind=login</code> 与 <code>kind=risk</code> 必须分开：登录态过期只能人工处理，风控可能靠冷却自愈。混成一个字段，调度器就没法判断该不该报警。</p>
+
+<p><code>scheduler</code> 启动与每轮结束都打印 <code>health.describe()</code>，被挡住时给出「需人工处理，调度器不会自愈」的明确文案；<code>except Exception</code> 分支记 <code>kind=error</code>，不让异常静默蒸发。<code>tests/test_health.py</code> 有 25 条断言（<code>STATUS_FILE</code> 重定向到临时目录）。</p>
+
+<div class="ok"><strong>验证健康层</strong>：<code>output/run_status.json</code> 看 <code>last_result</code> 与 <code>consecutive_failures</code>。手动删掉登录 Cookie 再跑一次 <code>main.py</code>，<code>consecutive_failures</code> 应从 0 变 1 且 <code>kind=login</code>，<code>result.json</code> 保持不动——这正是本层存在的意义。</div>
 
 <hr>
 
@@ -377,23 +679,27 @@ if not fetcher.is_logged_in():
 
 <p><strong>目标</strong>：让课题三能定期自动采集，不用每次手动跑。为什么「每天一次」：商品价格是日粒度变化，抓得再勤也拿不到新行情，只会白耗风控容忍度。</p>
 
-<p>调度器与 <code>main.py</code> 单向依赖（<code>main</code> 不关心调度存在），保证 <code>run_once()</code> 既能被定时器调、也能被 CLI 手动调一次。配置（config.py:38）：</p>
+<p>调度器与 <code>main.py</code> 单向依赖（<code>main</code> 不关心调度存在），保证 <code>run_once()</code> 既能被定时器调、也能被 CLI 手动调一次。配置（config.py:70）：</p>
 
-<pre><code>SCHEDULE_MODE = "cron"
-SCHEDULE_CRON_HOURS = [9]        # 每天 09:00
+<pre><code>SCHEDULE_MODE = "cron"              # "cron" | "interval"
+SCHEDULE_CRON_HOURS = (9,)          # 每天 09:00
 SCHEDULE_CRON_MINUTE = 0
-misfire_grace_time=600   # 机器休眠错过触发点时，10 分钟内补跑
-coalesce=True            # 错过多次只补一次，不连发</code></pre>
+SCHEDULE_INTERVAL_HOURS = 12        # SCHEDULE_MODE="interval" 时生效
+MISFIRE_GRACE_SEC = 1800            # 错过触发点后 30 分钟内仍补跑</code></pre>
 
-<p><strong>两个触发器</strong>：<code>cron</code> 固定时刻（每天 9 点），<code>interval</code> 固定间隔。<code>misfire_grace_time=600</code> 解决休眠错过触发点的补跑，<code>coalesce=True</code> 解决错过多次只补一次，避免连发把风控容忍度耗光。</p>
+<p><strong>两个触发器</strong>：<code>cron</code> 固定时刻（每天 9 点），<code>interval</code> 固定间隔。</p>
 
-<p><strong>验证调度</strong>：跑 <code>python scheduler.py --once</code>，不用等定时点，立即跑一轮完整流程，确认调度链路能跑通。</p>
+<div class="note"><strong>为什么 <code>MISFIRE_GRACE_SEC</code> 是 1800 而不是 600</strong>：京东一轮采集是「2 关键词 × 3 页 + 换词冷却 15 秒」，实测约 3-5 分钟（单页滚动 21.7 秒 × 6 页 + 冷却）。风控导致的重试会显著拉长单轮耗时，600 秒（10 分钟）偏紧，取 30 分钟留足余量。配合 <code>coalesce=True</code>（错过多次只补一次，不连发，避免把风控容忍度耗光）。</div>
+
+<p><strong>验证调度</strong>：跑 <code>python scheduler.py --once</code>，不用等定时点，立即跑一轮完整流程。</p>
+
+<div class="warn"><strong><code>--once</code> 会真实联网采集，不是空跑。</strong>未登录时它只记一行 error 就退出，不会中断调度器。只想验证调度链路是否连通，用桩替换 <code>main.run_once</code> 再调 <code>scheduler.run_once_job()</code>。</div>
 
 <hr>
 
 <h1>第 8 步：完整跑一遍，读懂 result.json</h1>
 
-<p><strong>目标</strong>：把七步串成完整流程，读懂结果文件——报告需要的数据全部在 <code>result.json</code> 里，不需要再读数据库。</p>
+<p><strong>目标</strong>：把八步串成完整流程，读懂结果文件——报告需要的数据全部在 <code>result.json</code> 里，不需要再读数据库。</p>
 
 <p><strong>完整命令（按顺序执行）</strong>：</p>
 
@@ -409,39 +715,50 @@ cd D:/crawler-course/topic3_jd/src
 
 # 4) 验证图与库都在
 dir ..\output
-dir ..\data</code></pre>
+dir ..\data
+
+# 5) 跑测试（156 条：清洗 131 + 健康 25，都用临时库不碰生产数据）
+cd .. &amp;&amp; ../.venv/Scripts/python.exe tests/test_clean.py
+../.venv/Scripts/python.exe tests/test_health.py</code></pre>
 
 <p><strong>result.json 每个字段怎么来的</strong>：</p>
 
 <table><thead><tr><th>字段</th><th>来自哪一步</th><th>含义 / 怎么用</th></tr></thead><tbody>
 <tr><td><code>generated_at</code></td><td>写结果前</td><td>生成时间。陈旧判断靠它</td></tr>
-<tr><td><code>clean_report</code></td><td>清洗</td><td>raw 62 → 剔越界 0、去重 0、白牌无品牌 13、型号抽不到 16、全新 62、热度两口径 3/59、clean 62。报告「数据质量」一节直接引用</td></tr>
-<tr><td><code>by_brand</code> / <code>by_condition</code> / <code>by_ram</code></td><td>聚合</td><td>品牌/成色/内存三张图的原始数据，报告配图直接引用</td></tr>
+<tr><td><code>clean_report</code></td><td>清洗</td><td>raw 352 → 去重 73、白牌无品牌 24、型号抽不到 131、多型号剔除 75、二手 1 / 全新 278、热度三口径 5/272/2、clean 279。报告「数据质量」一节直接引用</td></tr>
+<tr><td><code>by_brand</code> / <code>by_condition</code> / <code>by_ram</code></td><td>聚合</td><td>品牌（<strong>含自营/第三方四列</strong>）/成色/内存三张图的原始数据，报告配图直接引用</td></tr>
 <tr><td><code>by_model</code> / <code>series_spread</code></td><td>聚合</td><td><strong>型号均价表</strong>（品牌/系列/型号/在售数/均价/最低/最高）与<strong>同系列价差表</strong>（在售数/型号数/价差/最低/最高）。「哪款值得买」的两条核心证据</td></tr>
-<tr><td><code>by_keyword</code></td><td>聚合</td><td>两关键词的价格结构对比。第二关键词没抓到时只有一行，<code>keyword_bar</code> 相应降级为空串</td></tr>
-<tr><td><code>value_top</code></td><td>聚合</td><td>性价比 TOP12 明细：每 GB 硬盘 + 每 GB 内存的价格</td></tr>
+<tr><td><code>by_keyword</code></td><td>聚合</td><td>两关键词的价格结构对比（从 <code>jd_item_keyword</code> 关系表连表聚合，一个 sku 在两个关键词下各计一次）</td></tr>
+<tr><td><code>by_cpu</code> / <code>by_series</code></td><td>聚合</td><td>CPU 型号（归一后 35 种）与系列均价。报告不一定要配图，但答辩追问时是现成答案</td></tr>
 <tr><td><code>price_trend</code></td><td>聚合</td><td>按采集日的价格走势。只有 1 个采集日时返回 1 行，走势图降级为空串</td></tr>
+<tr><td><code>price_change</code></td><td>聚合</td><td>跨日降价榜（最多 30 行）。单日时是空数组，<code>price_change.html</code> 降级为空串</td></tr>
+<tr><td><code>item_count</code></td><td>聚合</td><td>在售商品总数（当前 278，只算全新；含二手是 279）</td></tr>
 <tr><td><code>offline_ready</code> / <code>offline</code></td><td>出图后检查</td><td>图表能否在无网机器打开。false = 会白屏，先修再交付</td></tr>
 <tr><td><code>stale</code> / <code>stale_info</code></td><td>写结果前检查</td><td>距上次生成是否超 30 小时。true = 调度可能停了，先手动跑一次恢复</td></tr>
-<tr><td><code>charts</code></td><td>出图</td><td>每张图的路径。缺项 = 该图数据不足被跳过（走势图在首日没有）</td></tr>
+<tr><td><code>health</code></td><td>写结果前读</td><td>运行健康状态（见 6.1）。<code>blocked=true</code> 说明连续失败 3 次，<code>kind</code> 告诉你该登录还是等冷却</td></tr>
+<tr><td><code>charts</code></td><td>出图</td><td>九张图的路径。缺项（空串）= 该图数据不足被跳过，当前 <code>price_trend</code> 与 <code>price_change</code> 为空</td></tr>
 </tbody></table>
 
 <p><strong>验证一次完整运行是好的</strong>，看三样东西，缺一不可：</p>
 
-<pre><code># 1) 控制台：七步是否都过、有无 [警告]、登录态检查是否通过
-# 2) result.json：offline_ready 必须是 true、by_model 行数 > 0、series_spread 行数 > 0
-# 3) output/：8 张图 HTML + assets/echarts.min.js 是否都在
+<pre><code># 1) 控制台：各步是否都过、有无 [警告]、登录态检查是否通过
+# 2) result.json：offline_ready 必须是 true、by_model 行数 &gt; 0、series_spread 行数 &gt; 0
+# 3) output/：七张图 HTML（+ assets/echarts.min.js）都在；price_trend 与 price_change
+#    按设计为空，不算缺失
 # 断网状态下再开一遍图——能正常渲染、无空白，才算通过</code></pre>
+
+<div class="note"><strong>为什么 output/ 只有七张 HTML 而 charts 有九个键</strong>：<code>price_trend</code> 与 <code>price_change</code> 都返回空串（历史表只有 1 个采集日）。这是设计好的降级，不是 bug——第二天跑一次 <code>scheduler.py --once</code> 或 <code>main.py</code>，历史表就有 2 个采集日，两张图自动出现，无需改代码。</div>
 
 <p><strong>从 result.json 到报告</strong>：报告需要的所有数字都在 result.json 里，不需要再读数据库。</p>
 
 <ul>
-<li>数据量段：<code>clean_report</code> 的 raw / clean / 去重 / 越界计数 / no_model（型号覆盖率分母）</li>
-<li>比价段：<code>by_condition</code>（全新 vs 二手均价与差价）、<code>by_brand</code>（品牌均价与款数）</li>
+<li>数据量段：<code>clean_report</code> 的 raw / clean / 去重 / 越界计数 / no_model（型号覆盖率分母）/ model_multi（剔除条数）</li>
+<li>比价段：<code>by_condition</code>（全新 vs 二手均价与差价）、<code>by_brand</code>（<strong>必须同时引全量均价与第三方均价</strong>，只引全量会把渠道差异说成品牌定价差异）</li>
 <li>型号段：<code>by_model</code> 报价（哪款最贵/最便宜）、<code>series_spread</code> 报价（同系列内价差幅度）——「同系列里哪款值得买」的直接答案</li>
-<li>配置段：<code>by_ram</code>（内存档位分布）、<code>value_top</code>（性价比 TOP12）</li>
-<li>走势段：<code>price_trend</code> 数组，能画趋势就引走势图，只有 1 个采集日时说明原因</li>
-<li>配图：<code>charts</code> 的 8 张 HTML 截图或直接嵌入</li>
+<li>配置段：<code>by_ram</code>（内存档位分布）、<code>value_top</code>（高性价比 TOP12）</li>
+<li>关键词段：<code>by_keyword</code>（游戏本 13038 vs 笔记本电脑 9440，差 38%）</li>
+<li>走势段：<code>price_trend</code> 数组，能画趋势就引走势图，只有 1 个采集日时说明原因；<code>price_change</code> 同理</li>
+<li>配图：<code>charts</code> 里非空的 HTML 截图或直接嵌入</li>
 </ul>
 
 <p>项目 <code>_deliver/</code> 目录里的 gen_report.py / gen_ppt.py 就是这么干的：读 result.json → 填模板 → 出 docx / pptx。<strong>采集、分析、汇报三层各自独立，靠 result.json 这个文件交接。</strong></p>
@@ -449,29 +766,39 @@ dir ..\data</code></pre>
 <h3>常见失败与排查顺序</h3>
 
 <table><thead><tr><th>现象</th><th>先查什么</th></tr></thead><tbody>
-<tr><td><code>data-sku</code> 计数 0</td><td>登录态：先开真实浏览器验 <code>document.body.innerText.includes('我的订单')</code>；不是解析问题</td></tr>
+<tr><td><code>data-sku</code> 计数 0</td><td>三种原因按顺序排：① 未登录（<code>cookie-list --domain=jd.com</code> 看有没有 <code>unick</code>/<code>sdtoken</code>）；② headless 特征（UA 带 <code>HeadlessChrome</code>，必须 <code>--headed</code>）；③ profile 被标记（换 <code>.jdprofile2</code> 这类新目录）。都不是解析问题</td></tr>
+<tr><td>第 2 页只拿到 5 条新商品</td><td>点击分页后没校验 active 页码。滚动后立刻点击会命中正在回收的虚拟列表节点，点击返回成功但内容没换。重试到 <code>_active_</code> 文本等于目标页</td></tr>
+<tr><td><code>page=2</code> 与 <code>page=1</code> 重叠 95%</td><td>改 URL 不驱动 SPA。必须点 <code>[class*="_pagination_item_"]</code> 翻页，<code>goto</code> 只决定首屏</td></tr>
 <tr><td>图表打开白屏</td><td>result.json 的 offline_ready；assets/echarts.min.js 在不在，断网再开验证</td></tr>
-<tr><td>价格走势图是空的</td><td>正常降级：历史表只有 1 个采集日。第二天再跑一次，历史表就有 2 个采集日</td></tr>
-<tr><td>品牌均价对不上</td><td>是否把二手混进聚合了；聚合只统计全新，成色对比单独出 by_condition</td></tr>
+<tr><td>价格走势图 / 降价榜是空的</td><td>正常降级：历史表只有 1 个采集日。第二天再跑一次，两张图自动出现</td></tr>
+<tr><td>品牌均价对不上</td><td>两个原因：① 是否把二手混进聚合（聚合只统计全新）；② 是否只看全量均价——必须同时看第三方均价，否则渠道构成会被当成品牌定价</td></tr>
+<tr><td>型号均价被拉低</td><td>多型号通用链接没剔除。检查 <code>clean_report.model_multi</code> 是否为 0；为 0 说明 <code>is_multi_model</code> 没生效</td></tr>
+<tr><td>型号榜里同一款出现两行</td><td>首字母没归一。<code>y7000P</code> 与 <code>Y7000P</code> 各成一组，检查 <code>_MODEL_HEAD</code></td></tr>
+<tr><td><code>by_keyword</code> 少算</td><td>是否从 <code>jd_item.keyword</code> 单值列聚合。必须连 <code>jd_item_keyword</code> 关系表</td></tr>
 <tr><td>散点图数值全错但不报错</td><td>是否把 x 值塞进了 <code>add_xaxis</code>；<code>add_xaxis([])</code> 必须空列表</td></tr>
+<tr><td>当天历史行数多于快照</td><td>幽灵行没清。检查 <code>_purge_history_day()</code> 是否被调用</td></tr>
 <tr><td>stale=true</td><td>scheduler 没在跑；手动跑一次 main.py 恢复新鲜</td></tr>
 </tbody></table>
 
 <div class="practice"><h3>自己动手</h3>
 <ol>
-<li><strong>验证登录态判据</strong>：在内置浏览器打开 <code>www.jd.com</code>，F12 控制台跑 <code>document.body.innerText.includes('我的订单')</code>——true 说明登录态在。再打开搜「笔记本电脑」的搜索页，数一数 <code>document.querySelectorAll('div[data-sku]').length</code> 是不是 60。</li>
+<li><strong>验证登录态判据</strong>：<code>playwright-cli -s=jd2 cookie-list --domain=jd.com</code>，看输出里有没有 <code>unick</code>/<code>sdtoken</code>/<code>_pst</code>/<code>thor</code> 任一项。有就是已登录。<strong>不要用</strong> <code>document.body.innerText.includes('我的订单')</code>——首页取不到这个文案，会得到假阴性。再打开搜「笔记本电脑」的搜索页，数 <code>document.querySelectorAll('div[data-sku]').length</code> 是不是 60。</li>
+<li><strong>体会分页必须点击</strong>：先 <code>goto ?page=1</code> 抓 60 条，再 <code>goto ?page=2</code> 抓 60 条，算 sku 交集（会是 56 个，95%）；改成点分页控件翻到第 2 页，交集降到个位数。这一步亲手做过，就再也不会去改 URL 翻页。</li>
 <li><strong>体会长词优先</strong>：把 <code>_BRAND_LOOKUP</code> 的排序删掉，跑 <code>tests/test_clean.py</code>——「机械革命」被「机械」抢先命中、品牌断言失败。改回来恢复绿。</li>
 <li><strong>看一眼长尾</strong>：打开 <code>output/price_comment_scatter.html</code>，把 y 轴 type 从 log 改成 value（改 analyze.py 重出图即可，不用重新抓）——亲眼看到 90% 的点挤成一条线，你就明白为什么必须对数轴。用 <code>main.py --offline</code> 重出图，别重新抓数据。</li>
-<li><strong>体会型号抽取的判定顺序</strong>：把 <code>extract_model()</code> 里的 <code>_MODEL_BEFORE_SERIES</code> 那条分支删掉，跑 <code>tests/test_clean.py</code>——「联想Y9000P拯救者历史低价」这种型号写在系列词之前的断言会失败。改回来，测试恢复绿。</li>
+<li><strong>体会多型号剔除</strong>：把 <code>is_multi_model()</code> 的调用注释掉（让 <code>multi</code> 全为 False），跑 <code>main.py --offline</code>，看 <code>by_model</code> 里 Y7000P 从 24 条 12503 变回 47 条 10730——被 40 条通用链接拉低 1773 元。改回来恢复。</li>
+<li><strong>体会词边界</strong>：把 <code>_multi_by_vocab</code> 里的 <code>(?&lt;![A-Z0-9])</code> 删掉，跑 <code>tests/test_clean.py</code>——单型号标题被误判成两个型号，误判率从 0 跳到 47%。改回来恢复绿。</li>
 <li><strong>体会容量排除</strong>：把 <code>_PURE_CAP</code> 那条 <code>continue</code> 删掉，跑 <code>tests/test_clean.py</code>——「联想小新16G内存 轻薄本」会抽出 <code>16G</code> 当型号。改回来恢复绿。</li>
-<li><strong>完整跑一遍</strong>：上面第八节的命令按顺序执行，确认 offline_ready=true。再打开 result.json，回答三个问题——clean_report 里 no_model 是几（型号覆盖率分母）？by_model 里均价最高的型号是谁？series_spread 里价差最大的系列差多少？答得出来说明这篇读懂了。</li>
+<li><strong>体会渠道拆分</strong>：把 <code>by_brand</code> 的 <code>WHERE shop LIKE '%自营%'</code> 条件去掉，只看全量均价——华硕 13790 比联想 11535 贵 20%。再加回第三方口径，华硕 7587 反而便宜 31%。同一份数据两个相反结论，这就是为什么要拆渠道。</li>
+<li><strong>完整跑一遍</strong>：上面第八节的命令按顺序执行，确认 offline_ready=true。再打开 result.json，回答五个问题——clean_report 里 no_model 是几？model_multi 是几？by_model 里均价最高的型号是谁？series_spread 里价差最大的系列差多少？by_keyword 里两个关键词均价差多少？答得出来说明这篇读懂了。</li>
 </ol></div>
-<p><strong>课题三结束。范式与课题一、二相同（抓→洗→存→画→说），差异（登录态浏览器、扛改版选择器、自由文本字段归一、对数轴）全在这一篇。</strong></p>
+<p><strong>课题三结束。范式与课题一、二相同（抓→洗→存→画→说），差异（登录态浏览器、扛改版选择器、点分页控件、自由文本字段归一、多型号剔除、对数轴、跨日降价）全在这一篇。</strong></p>
 </div>
 
 
 <div class="footer">
-<p>项目路径：D:\crawler-course\topic3_jd　|　Python 3.12.12　|　77 条测试全过　|　jd_item 62 行 + jd_price_history 188 行　|　型号覆盖率 46/62 = 74%<br>
+<p>项目路径：D:\crawler-course\topic3_jd　|　Python 3.12.12　|　<strong>156 条测试全过</strong>（清洗 131 + 健康 25）　|　jd_item 279 行 + jd_price_history 279 行 + jd_item_keyword 352 行　|　型号覆盖 148/279 = 53%（已剔除 75 条多型号链接）<br>
+数据：raw 352 条（两关键词 × 3 页）→ 去重 279 个 sku → 278 全新 + 1 二手　|　九张图（七张已出，price_trend 与 price_change 待第二个采集日）<br>
 文档约定：GEB 分形文档（L1 CLAUDE.md → L2 topic CLAUDE.md → L3 文件头注释），每次改动同步更新。</p>
 </div>
 

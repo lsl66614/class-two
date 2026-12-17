@@ -1,0 +1,11 @@
+{
+ "last_ok_at": null,
+ "last_result": "blocked",
+ "item_count": 0,
+ "consecutive_failures": 1,
+ "blocked": false,
+ "reason": "RuntimeError: 桩：不联网",
+ "kind": "error",
+ "blocked_since": null,
+ "last_attempt_at": "2026-12-17 20:11:43"
+}

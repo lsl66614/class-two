@@ -11,7 +11,7 @@
 | 二 农产品市场价格 | `topic2_market/` | 抓惠农网苹果行情，按品种 × 省份展开采样，按省份/城市/品种做地域价差分析 | `cnhnb.com` 行情列表页 | 基础 |
 | 三 电商比价与监控 | `topic3_jd/` | 抓京东笔记本搜索结果（两个关键词 × 3 页），做价格—热度散点、品牌/型号/系列/关键词五维聚合 | 京东搜索页（React 渲染，需登录态） | 进阶 |
 
-`common/` 是三课题共用的图表离线化与日志装配模块，`_deliver/` 是汇报材料生成脚本（可选）。
+`common/` 是三课题共用的图表离线化、日志装配与调度器装配模块，`_deliver/` 是汇报材料生成脚本（可选）。
 
 ## 安装
 
@@ -75,8 +75,10 @@ cd topic3_jd/src && ../../.venv/Scripts/python.exe scheduler.py
 .venv/Scripts/python.exe topic1_weather/tests/test_seed.py     # 19 条
 .venv/Scripts/python.exe topic1_weather/tests/test_offline.py  # 23 条
 .venv/Scripts/python.exe topic1_weather/tests/test_report.py   # 38 条
-.venv/Scripts/python.exe topic2_market/tests/test_clean.py     # 54 条
-.venv/Scripts/python.exe topic3_jd/tests/test_clean.py         # 95 条
+.venv/Scripts/python.exe topic2_market/tests/test_clean.py      # 54 条
+.venv/Scripts/python.exe topic2_market/tests/test_checkpoint.py # 25 条
+.venv/Scripts/python.exe topic3_jd/tests/test_clean.py          # 131 条
+.venv/Scripts/python.exe topic3_jd/tests/test_health.py         # 25 条
 ```
 
 每个都在 `tempfile.mkdtemp()` 里建临时库，不碰 `data/` 下的真实数据。
@@ -87,9 +89,9 @@ cd topic3_jd/src && ../../.venv/Scripts/python.exe scheduler.py
 topic1_weather/output/    temp_trend.html / weather_pie.html / advice_bar.html / forecast_drift.html / result.json
 topic1_weather/data/      weather.db（SQLite）
 topic1_weather/logs/      weather.log（按天切分，保留 30 天）
-topic2_market/output/     prov_bar.html / price_box.html / city_top.html / dist_table.html / dist_pie.html / product_bar.html / price_trend.html / report.md / result.json
+topic2_market/output/     prov_bar.html / price_box.html / city_top.html / product_bar.html / dist_table.html / dist_pie.html / category_bar.html / cat_prov_bar.html / price_trend.html / report.md / result.json
 topic2_market/logs/       market.log
-topic3_jd/output/         price_comment_scatter.html / brand_bar.html / ram_pie.html / value_top.html / model_bar.html / series_spread.html / keyword_bar.html / result.json
+topic3_jd/output/         price_comment_scatter.html / brand_bar.html / ram_pie.html / value_top.html / model_bar.html / series_spread.html / keyword_bar.html / price_trend.html / price_change.html / result.json
 topic3_jd/logs/           jd.log
 ```
 
@@ -122,7 +124,8 @@ crawler-course/
 ├── requirements.txt       直接依赖清单
 ├── common/
 │   ├── chart_export.py    三课题共用：图表离线化 + 离线就绪状态
-│   └── log_setup.py       三课题共用：日志 handler 装配（终端 + 按天切分文件）
+│   ├── log_setup.py       三课题共用：日志 handler 装配（终端 + 按天切分文件）
+│   └── scheduler_base.py  三课题共用：调度器装配（触发方式、misfire 宽限、启动打印下次触发）
 ├── topic1_weather/        课题一
 ├── topic2_market/         课题二
 ├── topic3_jd/             课题三
@@ -139,7 +142,7 @@ crawler-course/
 | 存储 | `db.py` | DDL 与幂等写入（快照表覆盖写 + 历史表只追加） |
 | 分析 | `advice.py` / `analyze.py` | 规则与图表，只读数据 |
 | 编排 | `main.py` | 按序串联各层 |
-| 调度 | `scheduler.py` | APScheduler 定时调用 `main.run_once()`，吞异常不中断 |
+| 调度 | `scheduler.py` | APScheduler 定时调用 `main.run_once()`，吞异常不中断。装配在 `common/scheduler_base.py`，本文件只是薄适配层 |
 | 日志 | `logger.py` | 薄适配层，只定日志文件名 |
 | 测试 | `tests/` | 纯断言计数器，`tempfile` 隔离，不碰真实数据 |
 

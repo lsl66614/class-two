@@ -9,7 +9,10 @@
 ## 成员
 
 - `src/config.py`: 配置中枢。站点号、两个 API 端点、DSN、请求头、冷却秒数、温度阈值、
-  漂移分析阈值（`DRIFT_MIN_FETCH_DAYS`）、观测保留条数（`OBS_KEEP_ROWS`）
+  漂移分析阈值（`DRIFT_MIN_FETCH_DAYS`）、观测保留条数（`OBS_KEEP_ROWS`）、
+  调度参数（`SCHEDULE_MODE`/`SCHEDULE_CRON_HOURS`/`SCHEDULE_INTERVAL_HOURS`/`MISFIRE_GRACE_SEC`）、
+  **陈旧阈值 `STALE_HOURS` 由调度周期推导**（`_schedule_period_hours() × STALE_MULTIPLIER`），
+  不写死数字
 - `src/fetcher.py`: 采集层。`fetch_forecast()` / `fetch_now()`，tenacity 退避重试；
   **冷却在重试内部按"距上次请求的真实间隔"计算**，不是调用前睡一次；
   导出 `BusinessError`——接口 `code != 0` 属于业务错误，**不重试**（见关键事实）
@@ -37,7 +40,9 @@
   本层只决定自己的文件名与组件名
 - `src/main.py`: 编排入口。`run_once()` 联网六步、`run_offline()` 不联网重出图，
   两者共用 `_finish()` 做收尾。`--offline` 切到离线路径
-- `src/scheduler.py`: 调度层。cron（07:00/19:00）或 interval 二选一，`--once` 立即跑一次
+- `src/scheduler.py`: 调度层，**薄适配层**。只定义作业体 `_job(station)`、作业名前缀
+  `weather` 与日志组件名；触发方式、`misfire_grace_time`（读 `config.MISFIRE_GRACE_SEC`，600 秒）、
+  启动时打印下次触发时间全部由 `common/scheduler_base.py` 装配。`--once` 立即跑一次
 - `src/seed_drift_demo.py`: **演示数据种子**。以最近一次真实采集为基准向前回填若干采集日，
   让漂移图可演示。注入的行一律 `source='demo'`，`--purge` 可全清
 - `tests/test_advice.py`: 规则层回归测试，37 条断言（含大风 6/9/10/11/12 级边界）
@@ -83,6 +88,48 @@
 - **漂移分析会降级**：只有 1 个采集日时返回 `ready=False` 并在 `result.json` 里写明原因，
   不抛异常、不出图。**这是正常状态，不是错误**——首次部署、刚清库、或调度刚开始跑的第一天都会看到它
 
+## 调度：三个参数必须跟着任务特性走
+
+三个课题的 `scheduler.py` 结构相同，但参数不能照抄——它们取决于「多久采一次」与「一次采多久」。
+
+**1. `STALE_HOURS` 必须由调度周期推导，不能写死。**
+
+原先是 `STALE_HOURS = 12`，而 cron 是 07:00 与 19:00，间隔正好 12 小时。
+`main` 用 `age > STALE_HOURS` 判定陈旧——**调度器晚启动 1 秒，19:00:01 就判 stale=True**。
+健康系统天天喊狼来了，等于没有健康系统。
+
+现在 `config.py` 末尾从调度配置反推：
+
+```python
+STALE_MULTIPLIER = 1.5
+STALE_HOURS = _schedule_period_hours() * STALE_MULTIPLIER   # 12h × 1.5 = 18h
+```
+
+`_schedule_period_hours()` 在 cron 模式下取**相邻触发点的最大间隔**（含跨午夜那段），
+interval 模式下直接取 `SCHEDULE_INTERVAL_HOURS`。改采集频率，阈值自动跟着改。
+
+1.5 倍的含义是「漏掉一整次采集才算陈旧」。实测边界：19:00 准点 `stale=False`、
+19:10 补跑 `False`、次日 07:00（漏一次）`True`。
+
+**2. `misfire_grace_time` 要容得下一次任务的完整耗时。**
+
+APScheduler 默认是 **1 秒**（不是 3 秒，`base.py` 的 `_job_defaults` 里写死）。
+进程被挂起、机器休眠、上一轮任务超时都会产生 misfire；1 秒的宽限等于「一次都不许迟到」。
+本课题一次采集 2 个请求 + 3 秒冷却 + 重试，实测 20 秒量级，取 **600 秒**。
+
+**3. 启动时必须打印下次触发时间。**
+
+`Job.next_run_time` 在 `scheduler.start()` 之前读取会抛 `AttributeError`
+（`Job` 用 `__slots__`，`hasattr` 同样抛）。因此打印动作**只能在
+`EVENT_SCHEDULER_STARTED` 监听器里做**——写在 `start()` 之前是死代码，
+这正是原实现的缺陷：函数定义了一处、调用零处，日志里永远看不到调度是否真的起来了。
+
+现在 `common/scheduler_base.run_forever()` 注册该监听器，启动即输出：
+
+```
+作业 weather_daily 触发器 cron[hour='7,19', minute='0'] 下次触发 2026-12-18 07:00:00+08:00
+```
+
 ## 演示数据纪律
 
 `seed_drift_demo.py` 注入的是**演示数据，不是真实采集**。三条硬约束：
@@ -99,7 +146,7 @@
 | --- | --- | --- |
 | `offline_ready` | 图表能否在无网机器上打开 | `false` 说明找不到 echarts.min.js，会白屏 |
 | `offline_replay` | 本次是否离线重放 | `true` 说明没联网，`clean_report.inherited_from` 给出来源 |
-| `stale` | 上次结果距今是否超过 12 小时 | `true` 说明调度可能已停 |
+| `stale` | 上次结果距今是否超过 `config.STALE_HOURS`（当前 18 小时） | `true` 说明调度可能已停 |
 | `alarms.n` | 官方预警条数 | `0` 表示当前无预警 |
 | `alarms.conflict` | 预警是否全部落不到预报日 | `true` 时报告置顶提示以官方为准 |
 | `drift.ready` | 漂移分析是否有足够数据 | `false` 时看 `drift.reason` |

@@ -132,6 +132,34 @@ def render_report(result_path: Path | None = None, out_path: Path | None = None)
           "美八、鲁丽便宜）已经说明了这一点：省际价差有相当一部分是品种结构造成的。")
         w("")
 
+    # ---- 三之二、同省份跨品类对比 ----
+    # by_cat_prov 只保留两品类都有样本的省份：单边省份只有一根柱子，画不出对比。
+    cp = d.get("by_cat_prov", [])
+    piv: dict[str, dict] = {}
+    for r in cp:
+        piv.setdefault(r["省份"], {})[r["品类"]] = r
+    paired = {p: v for p, v in piv.items() if len(v) >= 2}
+    if paired:
+        w("### 同省份跨品类对比")
+        w("")
+        w(f"下表只含**两个品类都有样本**的省份（{len(paired)} 个）。单边省份列进来也画不出"
+          "对比——那只是一根柱子。倍数 = 苹果均价 ÷ 土豆均价，衡量的是"
+          "「同一个产地，两个品类的价差有多大」。")
+        w("")
+        w("| 省份 | 苹果均价 | 苹果条数 | 土豆均价 | 土豆条数 | 倍数 |")
+        w("| --- | --- | --- | --- | --- | --- |")
+        for p, v in sorted(paired.items()):
+            a, t = v.get("苹果"), v.get("土豆")
+            if not a or not t or not t["均价"]:
+                continue
+            ratio = round(a["均价"] / t["均价"], 1)
+            w(f"| {p} | {a['均价']} | {a['条数']} | {t['均价']} | {t['条数']} | {ratio} 倍 |")
+        w("")
+        w("这张表要读的是**倍数本身的差异**，不是均价高低。倍数在省间波动，说明"
+          "「苹果贵还是土豆贵」这件事没有统一答案——它取决于该省产什么品种、走什么渠道。"
+          "**同一个省不能用一个笼统的「农产品价格」来概括**，这正是必须分品类采集的理由。")
+        w("")
+
     # ---- 四、品种均价 ----
     w("## 四、品种均价")
     w("")
@@ -228,11 +256,25 @@ def render_report(result_path: Path | None = None, out_path: Path | None = None)
     w("")
     w("HTML 已本地化（引用 `assets/echarts.min.js`），**断网可直接打开**：")
     w("")
+    # 只写文件名 + 同名键等于没说明（`prov_bar.html — prov_bar`）。
+    # 每张图要写清「画的是什么、能读出什么结论」。
+    chart_desc = {
+        "prov_bar": "各省均价（样本最多的品类）",
+        "price_box": "各省价格分布箱线图（样本最多的品类）",
+        "city_top": "高价城市 TOP15，每个品类各取各的",
+        "product_bar": "各品种均价（样本最多的品类）",
+        "dist_table": "价格区间分布表（按品类分块）",
+        "dist_pie": "价格区间分布饼图（按品类分块）",
+        "price_trend": "采集日均价走势（读历史表，单日降级）",
+        "category_bar": "品类均价对比",
+        "cat_prov_bar": "品类 × 省份对比（只含两品类都有样本的省份）",
+    }
     for k, v in (d.get("charts") or {}).items():
+        desc = chart_desc.get(k, k)
         if v:
-            w(f"- `{Path(str(v)).name}` — {k}")
+            w(f"- `{Path(str(v)).name}` — {desc}")
         else:
-            w(f"- ~~{k}~~ — 数据不足，本次未生成")
+            w(f"- ~~{k}~~ — {desc}：数据不足，本次未生成")
     w("")
 
     out_path.write_text("\n".join(lines), encoding="utf-8")

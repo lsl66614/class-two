@@ -1,280 +1,464 @@
 {
-  "generated_at": "2026-12-17 17:35:50",
+  "generated_at": "2026-12-17 19:51:15",
   "clean_report": {
-    "raw": 255,
-    "clean": 255,
-    "converted": 255,
+    "raw": 178,
     "drop_no_price": 0,
     "drop_unknown_unit": 0,
     "drop_out_of_range": 0,
+    "converted": 178,
     "drop_bad_date": 0,
-    "note": "采集口径继承自真实采集 2026-12-17 17:08:27",
+    "clean": 178,
     "offline_replay": true,
-    "inherited_from": "2026-12-17 17:08:27"
+    "inherited_from": "2026-12-17 18:14:08",
+    "note": "采集口径继承自真实采集 2026-12-17 18:14:08"
   },
   "combos": [
     {
-      "category": "苹果",
-      "breed": "爱妃苹果",
-      "prov": "全国",
-      "got": 0,
-      "declared": 0,
-      "stop_reason": "no_data"
-    },
-    {
-      "category": "苹果",
-      "breed": "国光",
-      "prov": "全国",
-      "got": 2,
-      "declared": 2,
-      "stop_reason": "reached_total"
-    },
-    {
-      "category": "苹果",
-      "breed": "嘎啦",
-      "prov": "全国",
-      "got": 21,
-      "declared": 21,
-      "stop_reason": "reached_total"
-    },
-    {
-      "category": "苹果",
-      "breed": "寒富",
-      "prov": "全国",
-      "got": 9,
-      "declared": 9,
-      "stop_reason": "reached_total"
-    },
-    {
-      "category": "苹果",
-      "breed": "红富士",
-      "prov": "全国",
-      "got": 75,
-      "declared": 124,
-      "stop_reason": "max_pages"
-    },
-    {
-      "category": "苹果",
-      "breed": "红将军",
-      "prov": "全国",
-      "got": 11,
-      "declared": 11,
-      "stop_reason": "reached_total"
-    },
-    {
-      "category": "苹果",
-      "breed": "红露苹果",
-      "prov": "全国",
-      "got": 8,
-      "declared": 8,
-      "stop_reason": "reached_total"
-    },
-    {
-      "category": "苹果",
-      "breed": "花牛",
-      "prov": "全国",
-      "got": 11,
-      "declared": 11,
-      "stop_reason": "reached_total"
-    },
-    {
-      "category": "苹果",
-      "breed": "华硕苹果",
+      "category": "土豆",
+      "breed": "226土豆",
       "prov": "全国",
       "got": 4,
       "declared": 4,
+      "pages": 1,
       "stop_reason": "reached_total"
     },
     {
-      "category": "苹果",
-      "breed": "红星苹果",
-      "prov": "全国",
-      "got": 9,
-      "declared": 9,
-      "stop_reason": "reached_total"
-    },
-    {
-      "category": "苹果",
-      "breed": "红元帅",
+      "category": "土豆",
+      "breed": "彩色马铃薯",
       "prov": "全国",
       "got": 3,
       "declared": 3,
+      "pages": 1,
       "stop_reason": "reached_total"
     },
     {
-      "category": "苹果",
-      "breed": "黄元帅",
-      "prov": "全国",
-      "got": 10,
-      "declared": 10,
-      "stop_reason": "reached_total"
-    },
-    {
-      "category": "苹果",
-      "breed": "金红123",
+      "category": "土豆",
+      "breed": "大白花土豆",
       "prov": "全国",
       "got": 1,
       "declared": 1,
+      "pages": 1,
       "stop_reason": "reached_total"
     },
     {
-      "category": "苹果",
-      "breed": "金世纪苹果",
-      "prov": "全国",
-      "got": 0,
-      "declared": 0,
-      "stop_reason": "no_data"
-    },
-    {
-      "category": "苹果",
-      "breed": "锦绣红",
-      "prov": "全国",
-      "got": 1,
-      "declared": 1,
-      "stop_reason": "reached_total"
-    },
-    {
-      "category": "苹果",
-      "breed": "龙丰果",
-      "prov": "全国",
-      "got": 0,
-      "declared": 0,
-      "stop_reason": "no_data"
-    },
-    {
-      "category": "苹果",
-      "breed": "辽伏苹果",
-      "prov": "全国",
-      "got": 0,
-      "declared": 0,
-      "stop_reason": "no_data"
-    },
-    {
-      "category": "苹果",
-      "breed": "鲁丽苹果",
-      "prov": "全国",
-      "got": 4,
-      "declared": 4,
-      "stop_reason": "reached_total"
-    },
-    {
-      "category": "苹果",
-      "breed": "龙帅苹果",
-      "prov": "全国",
-      "got": 0,
-      "declared": 0,
-      "stop_reason": "no_data"
-    },
-    {
-      "category": "苹果",
-      "breed": "美八",
-      "prov": "全国",
-      "got": 6,
-      "declared": 6,
-      "stop_reason": "reached_total"
-    },
-    {
-      "category": "苹果",
-      "breed": "奶油富士",
-      "prov": "全国",
-      "got": 7,
-      "declared": 7,
-      "stop_reason": "reached_total"
-    },
-    {
-      "category": "苹果",
-      "breed": "秦脆",
-      "prov": "全国",
-      "got": 4,
-      "declared": 4,
-      "stop_reason": "reached_total"
-    },
-    {
-      "category": "苹果",
-      "breed": "秦冠",
-      "prov": "全国",
-      "got": 9,
-      "declared": 9,
-      "stop_reason": "reached_total"
-    },
-    {
-      "category": "苹果",
-      "breed": "青苹果",
-      "prov": "全国",
-      "got": 17,
-      "declared": 17,
-      "stop_reason": "reached_total"
-    },
-    {
-      "category": "苹果",
-      "breed": "瑞雪",
-      "prov": "全国",
-      "got": 14,
-      "declared": 14,
-      "stop_reason": "reached_total"
-    },
-    {
-      "category": "苹果",
-      "breed": "瑞香红",
-      "prov": "全国",
-      "got": 4,
-      "declared": 4,
-      "stop_reason": "reached_total"
-    },
-    {
-      "category": "苹果",
-      "breed": "瑞阳",
-      "prov": "全国",
-      "got": 0,
-      "declared": 0,
-      "stop_reason": "no_data"
-    },
-    {
-      "category": "苹果",
-      "breed": "藤木苹果",
+      "category": "土豆",
+      "breed": "大西洋土豆",
       "prov": "全国",
       "got": 2,
       "declared": 2,
+      "pages": 1,
       "stop_reason": "reached_total"
     },
     {
-      "category": "苹果",
-      "breed": "王林",
+      "category": "土豆",
+      "breed": "鄂薯",
       "prov": "全国",
-      "got": 9,
-      "declared": 9,
-      "stop_reason": "reached_total"
+      "got": 0,
+      "declared": 0,
+      "pages": 1,
+      "stop_reason": "no_data"
     },
     {
-      "category": "苹果",
-      "breed": "维纳斯黄金苹果",
+      "category": "土豆",
+      "breed": "荷兰14",
       "prov": "全国",
-      "got": 13,
-      "declared": 13,
+      "got": 0,
+      "declared": 0,
+      "pages": 1,
+      "stop_reason": "no_data"
+    },
+    {
+      "category": "土豆",
+      "breed": "荷兰15",
+      "prov": "全国",
+      "got": 27,
+      "declared": 27,
+      "pages": 2,
       "stop_reason": "reached_total"
     },
     {
-      "category": "苹果",
-      "breed": "中秋王苹果",
+      "category": "土豆",
+      "breed": "荷兰806",
+      "prov": "全国",
+      "got": 0,
+      "declared": 0,
+      "pages": 1,
+      "stop_reason": "no_data"
+    },
+    {
+      "category": "土豆",
+      "breed": "荷兰土豆",
+      "prov": "全国",
+      "got": 5,
+      "declared": 5,
+      "pages": 1,
+      "stop_reason": "reached_total"
+    },
+    {
+      "category": "土豆",
+      "breed": "华颂",
+      "prov": "全国",
+      "got": 0,
+      "declared": 0,
+      "pages": 1,
+      "stop_reason": "no_data"
+    },
+    {
+      "category": "土豆",
+      "breed": "红土豆",
+      "prov": "全国",
+      "got": 6,
+      "declared": 6,
+      "pages": 1,
+      "stop_reason": "reached_total"
+    },
+    {
+      "category": "土豆",
+      "breed": "黑土豆",
       "prov": "全国",
       "got": 1,
       "declared": 1,
+      "pages": 1,
+      "stop_reason": "reached_total"
+    },
+    {
+      "category": "土豆",
+      "breed": "黄心土豆",
+      "prov": "全国",
+      "got": 54,
+      "declared": 54,
+      "pages": 4,
+      "stop_reason": "reached_total"
+    },
+    {
+      "category": "土豆",
+      "breed": "合作88号",
+      "prov": "全国",
+      "got": 4,
+      "declared": 4,
+      "pages": 1,
+      "stop_reason": "reached_total"
+    },
+    {
+      "category": "土豆",
+      "breed": "冀张薯",
+      "prov": "全国",
+      "got": 0,
+      "declared": 0,
+      "pages": 1,
+      "stop_reason": "no_data"
+    },
+    {
+      "category": "土豆",
+      "breed": "克新",
+      "prov": "全国",
+      "got": 0,
+      "declared": 0,
+      "pages": 1,
+      "stop_reason": "no_data"
+    },
+    {
+      "category": "土豆",
+      "breed": "陇薯10号",
+      "prov": "全国",
+      "got": 2,
+      "declared": 2,
+      "pages": 1,
+      "stop_reason": "reached_total"
+    },
+    {
+      "category": "土豆",
+      "breed": "陇薯15号",
+      "prov": "全国",
+      "got": 0,
+      "declared": 0,
+      "pages": 1,
+      "stop_reason": "no_data"
+    },
+    {
+      "category": "土豆",
+      "breed": "丽薯1号",
+      "prov": "全国",
+      "got": 0,
+      "declared": 0,
+      "pages": 1,
+      "stop_reason": "no_data"
+    },
+    {
+      "category": "土豆",
+      "breed": "丽薯2号",
+      "prov": "全国",
+      "got": 0,
+      "declared": 0,
+      "pages": 1,
+      "stop_reason": "no_data"
+    },
+    {
+      "category": "土豆",
+      "breed": "陇薯3号",
+      "prov": "全国",
+      "got": 0,
+      "declared": 0,
+      "pages": 1,
+      "stop_reason": "no_data"
+    },
+    {
+      "category": "土豆",
+      "breed": "陇薯5号",
+      "prov": "全国",
+      "got": 0,
+      "declared": 0,
+      "pages": 1,
+      "stop_reason": "no_data"
+    },
+    {
+      "category": "土豆",
+      "breed": "丽薯6号",
+      "prov": "全国",
+      "got": 9,
+      "declared": 9,
+      "pages": 1,
+      "stop_reason": "reached_total"
+    },
+    {
+      "category": "土豆",
+      "breed": "陇薯6号",
+      "prov": "全国",
+      "got": 0,
+      "declared": 0,
+      "pages": 1,
+      "stop_reason": "no_data"
+    },
+    {
+      "category": "土豆",
+      "breed": "丽薯7号",
+      "prov": "全国",
+      "got": 1,
+      "declared": 1,
+      "pages": 1,
+      "stop_reason": "reached_total"
+    },
+    {
+      "category": "土豆",
+      "breed": "陇薯7号",
+      "prov": "全国",
+      "got": 2,
+      "declared": 2,
+      "pages": 1,
+      "stop_reason": "reached_total"
+    },
+    {
+      "category": "土豆",
+      "breed": "丽薯88号",
+      "prov": "全国",
+      "got": 0,
+      "declared": 0,
+      "pages": 1,
+      "stop_reason": "no_data"
+    },
+    {
+      "category": "土豆",
+      "breed": "陇薯8号",
+      "prov": "全国",
+      "got": 0,
+      "declared": 0,
+      "pages": 1,
+      "stop_reason": "no_data"
+    },
+    {
+      "category": "土豆",
+      "breed": "陇薯9号",
+      "prov": "全国",
+      "got": 0,
+      "declared": 0,
+      "pages": 1,
+      "stop_reason": "no_data"
+    },
+    {
+      "category": "土豆",
+      "breed": "迷你土豆",
+      "prov": "全国",
+      "got": 8,
+      "declared": 8,
+      "pages": 1,
+      "stop_reason": "reached_total"
+    },
+    {
+      "category": "土豆",
+      "breed": "青薯10号",
+      "prov": "全国",
+      "got": 0,
+      "declared": 0,
+      "pages": 1,
+      "stop_reason": "no_data"
+    },
+    {
+      "category": "土豆",
+      "breed": "青薯168号",
+      "prov": "全国",
+      "got": 1,
+      "declared": 1,
+      "pages": 1,
+      "stop_reason": "reached_total"
+    },
+    {
+      "category": "土豆",
+      "breed": "青薯2号",
+      "prov": "全国",
+      "got": 0,
+      "declared": 0,
+      "pages": 1,
+      "stop_reason": "no_data"
+    },
+    {
+      "category": "土豆",
+      "breed": "青薯7号",
+      "prov": "全国",
+      "got": 0,
+      "declared": 0,
+      "pages": 1,
+      "stop_reason": "no_data"
+    },
+    {
+      "category": "土豆",
+      "breed": "青薯88号",
+      "prov": "全国",
+      "got": 0,
+      "declared": 0,
+      "pages": 1,
+      "stop_reason": "no_data"
+    },
+    {
+      "category": "土豆",
+      "breed": "青薯9号",
+      "prov": "全国",
+      "got": 10,
+      "declared": 10,
+      "pages": 1,
+      "stop_reason": "reached_total"
+    },
+    {
+      "category": "土豆",
+      "breed": "沃土5号",
+      "prov": "全国",
+      "got": 13,
+      "declared": 13,
+      "pages": 1,
+      "stop_reason": "reached_total"
+    },
+    {
+      "category": "土豆",
+      "breed": "威芋5号",
+      "prov": "全国",
+      "got": 2,
+      "declared": 2,
+      "pages": 1,
+      "stop_reason": "reached_total"
+    },
+    {
+      "category": "土豆",
+      "breed": "威芋三号",
+      "prov": "全国",
+      "got": 0,
+      "declared": 0,
+      "pages": 1,
+      "stop_reason": "no_data"
+    },
+    {
+      "category": "土豆",
+      "breed": "夏波蒂土豆",
+      "prov": "全国",
+      "got": 0,
+      "declared": 0,
+      "pages": 1,
+      "stop_reason": "no_data"
+    },
+    {
+      "category": "土豆",
+      "breed": "希森",
+      "prov": "全国",
+      "got": 6,
+      "declared": 6,
+      "pages": 1,
+      "stop_reason": "reached_total"
+    },
+    {
+      "category": "土豆",
+      "breed": "宣薯2号",
+      "prov": "全国",
+      "got": 0,
+      "declared": 0,
+      "pages": 1,
+      "stop_reason": "no_data"
+    },
+    {
+      "category": "土豆",
+      "breed": "希森6号",
+      "prov": "全国",
+      "got": 8,
+      "declared": 8,
+      "pages": 1,
+      "stop_reason": "reached_total"
+    },
+    {
+      "category": "土豆",
+      "breed": "尤金885",
+      "prov": "全国",
+      "got": 1,
+      "declared": 1,
+      "pages": 1,
+      "stop_reason": "reached_total"
+    },
+    {
+      "category": "土豆",
+      "breed": "云薯",
+      "prov": "全国",
+      "got": 1,
+      "declared": 1,
+      "pages": 1,
+      "stop_reason": "reached_total"
+    },
+    {
+      "category": "土豆",
+      "breed": "延薯",
+      "prov": "全国",
+      "got": 0,
+      "declared": 0,
+      "pages": 1,
+      "stop_reason": "no_data"
+    },
+    {
+      "category": "土豆",
+      "breed": "早大白土豆",
+      "prov": "全国",
+      "got": 3,
+      "declared": 3,
+      "pages": 1,
+      "stop_reason": "reached_total"
+    },
+    {
+      "category": "土豆",
+      "breed": "中薯5号",
+      "prov": "全国",
+      "got": 4,
+      "declared": 4,
+      "pages": 1,
       "stop_reason": "reached_total"
     }
   ],
   "combo_summary": {
-    "total_combos": 31,
+    "total_combos": 48,
     "combos_with_data": 25,
     "combos_login_wall": 0,
-    "combos_no_data": 6,
+    "combos_no_data": 23,
     "combos_rate_limited": 0,
-    "rounds": 5
+    "rounds": 6
   },
-  "db_total_rows": 477,
+  "db_total_rows": 618,
   "coverage": {
-    "省份": 23,
-    "城市": 86,
-    "品种": 30
+    "省份": 24,
+    "城市": 107,
+    "品种": 51
   },
   "offline_ready": true,
   "offline": {
@@ -286,43 +470,91 @@
   "stale": false,
   "stale_info": {
     "stale": false,
-    "previous_generated_at": "2026-12-17 17:34:55",
-    "age_hours": 0.0,
+    "previous_generated_at": "2026-12-17 19:19:31",
+    "age_hours": 0.5,
     "threshold_hours": 30,
     "note": "数据新鲜"
   },
   "by_prov": [
     {
       "品类": "土豆",
-      "省份": "山东",
-      "条数": 7,
-      "均价": 1.21,
-      "最低": 0.98,
-      "最高": 1.88
+      "省份": "湖北",
+      "条数": 11,
+      "均价": 1.76,
+      "最低": 0.86,
+      "最高": 2.56
+    },
+    {
+      "品类": "土豆",
+      "省份": "贵州",
+      "条数": 5,
+      "均价": 1.36,
+      "最低": 0.94,
+      "最高": 2.38
     },
     {
       "品类": "土豆",
       "省份": "云南",
-      "条数": 7,
-      "均价": 1.07,
+      "条数": 29,
+      "均价": 1.34,
       "最低": 0.6,
+      "最高": 2.38
+    },
+    {
+      "品类": "土豆",
+      "省份": "陕西",
+      "条数": 7,
+      "均价": 1.18,
+      "最低": 0.84,
       "最高": 1.36
     },
     {
       "品类": "土豆",
-      "省份": "河北",
-      "条数": 9,
+      "省份": "山东",
+      "条数": 37,
+      "均价": 1.17,
+      "最低": 0.6,
+      "最高": 2.5
+    },
+    {
+      "品类": "土豆",
+      "省份": "甘肃",
+      "条数": 14,
+      "均价": 1.07,
+      "最低": 0.68,
+      "最高": 2.04
+    },
+    {
+      "品类": "土豆",
+      "省份": "辽宁",
+      "条数": 5,
       "均价": 1.05,
-      "最低": 0.86,
-      "最高": 1.2
+      "最低": 0.76,
+      "最高": 1.7
+    },
+    {
+      "品类": "土豆",
+      "省份": "河南",
+      "条数": 15,
+      "均价": 1.01,
+      "最低": 0.6,
+      "最高": 1.7
     },
     {
       "品类": "土豆",
       "省份": "内蒙古",
-      "条数": 7,
-      "均价": 0.99,
+      "条数": 19,
+      "均价": 1.0,
       "最低": 0.68,
-      "最高": 1.7
+      "最高": 2.56
+    },
+    {
+      "品类": "土豆",
+      "省份": "河北",
+      "条数": 25,
+      "均价": 0.97,
+      "最低": 0.6,
+      "最高": 1.2
     },
     {
       "品类": "苹果",
@@ -408,11 +640,43 @@
   "by_product": [
     {
       "品类": "土豆",
-      "品种": "荷兰15",
-      "条数": 15,
-      "均价": 1.17,
-      "最低": 0.82,
-      "最高": 1.88
+      "品种": "迷你土豆",
+      "条数": 8,
+      "均价": 1.49,
+      "最低": 0.6,
+      "最高": 2.56
+    },
+    {
+      "品类": "土豆",
+      "品种": "希森",
+      "条数": 6,
+      "均价": 1.35,
+      "最低": 0.84,
+      "最高": 2.56
+    },
+    {
+      "品类": "土豆",
+      "品种": "丽薯6号",
+      "条数": 9,
+      "均价": 1.28,
+      "最低": 0.86,
+      "最高": 2.04
+    },
+    {
+      "品类": "土豆",
+      "品种": "红土豆",
+      "条数": 6,
+      "均价": 1.18,
+      "最低": 0.86,
+      "最高": 1.7
+    },
+    {
+      "品类": "土豆",
+      "品种": "黄心土豆",
+      "条数": 54,
+      "均价": 1.16,
+      "最低": 0.6,
+      "最高": 2.56
     },
     {
       "品类": "土豆",
@@ -421,6 +685,30 @@
       "均价": 1.12,
       "最低": 0.86,
       "最高": 1.44
+    },
+    {
+      "品类": "土豆",
+      "品种": "荷兰15",
+      "条数": 27,
+      "均价": 1.11,
+      "最低": 0.68,
+      "最高": 1.88
+    },
+    {
+      "品类": "土豆",
+      "品种": "沃土5号",
+      "条数": 13,
+      "均价": 1.01,
+      "最低": 0.68,
+      "最高": 1.44
+    },
+    {
+      "品类": "土豆",
+      "品种": "荷兰土豆",
+      "条数": 5,
+      "均价": 0.98,
+      "最低": 0.6,
+      "最高": 1.28
     },
     {
       "品类": "土豆",
@@ -477,14 +765,6 @@
       "均价": 7.25,
       "最低": 2.04,
       "最高": 14.74
-    },
-    {
-      "品类": "苹果",
-      "品种": "苹果",
-      "条数": 125,
-      "均价": 6.71,
-      "最低": 1.54,
-      "最高": 14.1
     },
     {
       "品类": "苹果",
@@ -587,20 +867,20 @@
     },
     {
       "品类": "土豆",
-      "条数": 37,
-      "均价": 1.09,
+      "条数": 178,
+      "均价": 1.18,
       "最低": 0.6,
-      "最高": 1.88,
-      "品种数": 4,
-      "省份数": 10
+      "最高": 2.56,
+      "品种数": 25,
+      "省份数": 18
     }
   ],
   "by_cat_prov": [
     {
       "品类": "土豆",
       "省份": "云南",
-      "条数": 7,
-      "均价": 1.07
+      "条数": 29,
+      "均价": 1.34
     },
     {
       "品类": "苹果",
@@ -610,21 +890,9 @@
     },
     {
       "品类": "土豆",
-      "省份": "内蒙古",
-      "条数": 7,
-      "均价": 0.99
-    },
-    {
-      "品类": "苹果",
-      "省份": "四川",
-      "条数": 33,
-      "均价": 8.37
-    },
-    {
-      "品类": "土豆",
       "省份": "山东",
-      "条数": 7,
-      "均价": 1.21
+      "条数": 37,
+      "均价": 1.17
     },
     {
       "品类": "苹果",
@@ -633,34 +901,10 @@
       "均价": 5.63
     },
     {
-      "品类": "苹果",
-      "省份": "山西",
-      "条数": 30,
-      "均价": 3.82
-    },
-    {
-      "品类": "苹果",
-      "省份": "广东",
-      "条数": 3,
-      "均价": 9.27
-    },
-    {
-      "品类": "苹果",
-      "省份": "广西",
-      "条数": 3,
-      "均价": 11.49
-    },
-    {
-      "品类": "苹果",
-      "省份": "新疆",
-      "条数": 14,
-      "均价": 10.65
-    },
-    {
       "品类": "土豆",
       "省份": "河北",
-      "条数": 9,
-      "均价": 1.05
+      "条数": 25,
+      "均价": 0.97
     },
     {
       "品类": "苹果",
@@ -669,22 +913,22 @@
       "均价": 3.5
     },
     {
+      "品类": "土豆",
+      "省份": "河南",
+      "条数": 15,
+      "均价": 1.01
+    },
+    {
       "品类": "苹果",
       "省份": "河南",
       "条数": 20,
       "均价": 4.34
     },
     {
-      "品类": "苹果",
-      "省份": "浙江",
-      "条数": 3,
-      "均价": 10.19
-    },
-    {
-      "品类": "苹果",
-      "省份": "湖南",
-      "条数": 3,
-      "均价": 9.83
+      "品类": "土豆",
+      "省份": "甘肃",
+      "条数": 14,
+      "均价": 1.07
     },
     {
       "品类": "苹果",
@@ -693,10 +937,22 @@
       "均价": 7.92
     },
     {
+      "品类": "土豆",
+      "省份": "辽宁",
+      "条数": 5,
+      "均价": 1.05
+    },
+    {
       "品类": "苹果",
       "省份": "辽宁",
       "条数": 24,
       "均价": 3.48
+    },
+    {
+      "品类": "土豆",
+      "省份": "陕西",
+      "条数": 7,
+      "均价": 1.18
     },
     {
       "品类": "苹果",
@@ -707,94 +963,214 @@
   ],
   "by_city_top": [
     {
+      "品类": "土豆",
+      "省份": "湖北",
+      "城市": "武汉市",
+      "条数": 2,
+      "均价": 2.56
+    },
+    {
+      "品类": "土豆",
+      "省份": "湖北",
+      "城市": "恩施土家族苗族自治州",
+      "条数": 3,
+      "均价": 2.34
+    },
+    {
+      "品类": "土豆",
+      "省份": "云南",
+      "城市": "曲靖市",
+      "条数": 2,
+      "均价": 1.7
+    },
+    {
+      "品类": "土豆",
+      "省份": "云南",
+      "城市": "红河哈尼族彝族自治州",
+      "条数": 9,
+      "均价": 1.58
+    },
+    {
+      "品类": "土豆",
+      "省份": "山东",
+      "城市": "枣庄市",
+      "条数": 7,
+      "均价": 1.55
+    },
+    {
+      "品类": "土豆",
+      "省份": "贵州",
+      "城市": "毕节市",
+      "条数": 4,
+      "均价": 1.46
+    },
+    {
+      "品类": "土豆",
+      "省份": "山东",
+      "城市": "济宁市",
+      "条数": 4,
+      "均价": 1.39
+    },
+    {
+      "品类": "土豆",
+      "省份": "内蒙古",
+      "城市": "呼伦贝尔市",
+      "条数": 3,
+      "均价": 1.35
+    },
+    {
+      "品类": "土豆",
+      "省份": "陕西",
+      "城市": "汉中市",
+      "条数": 2,
+      "均价": 1.3
+    },
+    {
+      "品类": "土豆",
+      "省份": "陕西",
+      "城市": "西安市",
+      "条数": 2,
+      "均价": 1.29
+    },
+    {
+      "品类": "土豆",
+      "省份": "云南",
+      "城市": "保山市",
+      "条数": 4,
+      "均价": 1.28
+    },
+    {
+      "品类": "土豆",
+      "省份": "云南",
+      "城市": "德宏傣族景颇族自治州",
+      "条数": 5,
+      "均价": 1.21
+    },
+    {
+      "品类": "土豆",
+      "省份": "河北",
+      "城市": "邯郸市",
+      "条数": 2,
+      "均价": 1.19
+    },
+    {
+      "品类": "土豆",
+      "省份": "内蒙古",
+      "城市": "乌兰察布市",
+      "条数": 6,
+      "均价": 1.15
+    },
+    {
+      "品类": "土豆",
+      "省份": "山东",
+      "城市": "菏泽市",
+      "条数": 2,
+      "均价": 1.15
+    },
+    {
+      "品类": "苹果",
       "省份": "新疆",
       "城市": "阿拉尔市",
       "条数": 2,
       "均价": 13.6
     },
     {
+      "品类": "苹果",
+      "省份": "山东",
+      "城市": "枣庄市",
+      "条数": 2,
+      "均价": 12.64
+    },
+    {
+      "品类": "苹果",
       "省份": "陕西",
       "城市": "宝鸡市",
       "条数": 4,
       "均价": 12.39
     },
     {
+      "品类": "苹果",
       "省份": "云南",
       "城市": "昆明市",
       "条数": 6,
       "均价": 12.34
     },
     {
+      "品类": "苹果",
       "省份": "云南",
       "城市": "玉溪市",
       "条数": 3,
       "均价": 12.28
     },
     {
+      "品类": "苹果",
       "省份": "广西",
       "城市": "南宁市",
       "条数": 3,
       "均价": 11.49
     },
     {
+      "品类": "苹果",
       "省份": "新疆",
       "城市": "阿克苏地区",
       "条数": 6,
       "均价": 11.28
     },
     {
+      "品类": "苹果",
       "省份": "湖南",
       "城市": "长沙市",
       "条数": 2,
       "均价": 11.14
     },
     {
+      "品类": "苹果",
       "省份": "新疆",
       "城市": "乌鲁木齐市",
       "条数": 3,
       "均价": 10.93
     },
     {
+      "品类": "苹果",
       "省份": "四川",
       "城市": "阿坝藏族羌族自治州",
       "条数": 5,
       "均价": 10.78
     },
     {
+      "品类": "苹果",
       "省份": "云南",
       "城市": "昭通市",
       "条数": 12,
       "均价": 10.05
     },
     {
+      "品类": "苹果",
+      "省份": "山东",
+      "城市": "济南市",
+      "条数": 6,
+      "均价": 9.74
+    },
+    {
+      "品类": "苹果",
       "省份": "广东",
       "城市": "深圳市",
       "条数": 2,
       "均价": 9.43
     },
     {
+      "品类": "苹果",
+      "省份": "山东",
+      "城市": "青岛市",
+      "条数": 11,
+      "均价": 8.99
+    },
+    {
+      "品类": "苹果",
       "省份": "甘肃",
       "城市": "平凉市",
       "条数": 3,
       "均价": 8.99
-    },
-    {
-      "省份": "山东",
-      "城市": "枣庄市",
-      "条数": 3,
-      "均价": 8.75
-    },
-    {
-      "省份": "山西",
-      "城市": "太原市",
-      "条数": 3,
-      "均价": 8.63
-    },
-    {
-      "省份": "山东",
-      "城市": "济南市",
-      "条数": 7,
-      "均价": 8.5
     }
   ],
   "price_bins": {
@@ -853,13 +1229,13 @@
     "土豆": [
       {
         "区间": "0-2 元/公斤",
-        "条数": 37,
-        "占比": 100.0
+        "条数": 164,
+        "占比": 92.1
       },
       {
         "区间": "2-4 元/公斤",
-        "条数": 0,
-        "占比": 0.0
+        "条数": 14,
+        "占比": 7.9
       },
       {
         "区间": "4-6 元/公斤",
@@ -906,8 +1282,8 @@
   "price_trend": [
     {
       "采集日": "2026-12-17",
-      "条数": 292,
-      "均价": 5.7,
+      "条数": 433,
+      "均价": 4.24,
       "最低": 0.6,
       "最高": 15.46
     }

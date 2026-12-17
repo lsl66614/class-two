@@ -365,11 +365,11 @@ def insert_quote_history(df, fetched_at):
 
 <hr>
 
-<h1>第 5 步：画图（9 张图 + 离线化）</h1>
+<h1>第 5 步：画图（8 张图 + 离线化）</h1>
 
-<p><strong>目标</strong>：把聚合结果画成 9 张图。课题二的核心结论是「地域差异」（哪个省贵、什么品种贵、价格落在哪一档），所以图都要为「分组对比」服务，不是简单罗列数字。</p>
+<p><strong>目标</strong>：把聚合结果画成 8 张图。课题二的核心结论是「地域差异」（哪个省贵、什么品种贵、价格落在哪一档），所以图都要为「分组对比」服务，不是简单罗列数字。</p>
 
-<p><strong>先说多品类带来的一个陷阱</strong>（这是升级后最容易写错的地方）：库里同时有苹果（均价约 10 元/公斤）和土豆（均价约 1 元/公斤）之后，<strong>任何跨品类的直接聚合都会把品类差异误报成地域差异</strong>。实测踩过：<code>by_prov</code> 只按省份分组时给出「内蒙古 0.99 元/公斤最低」，而内蒙古库里只有土豆、根本没有苹果——那个 0.99 不是「内蒙古苹果便宜」，是土豆混进了苹果的省均值。</p>
+<p><strong>先说多品类带来的一个陷阱</strong>（这是升级后最容易写错的地方）：库里同时有苹果（均价 6.30 元/公斤）和土豆（均价 1.18 元/公斤）之后，<strong>任何跨品类的直接聚合都会把品类差异误报成地域差异</strong>。实测踩过：<code>by_prov</code> 只按省份分组时给出「内蒙古 1.00 元/公斤最低」，而内蒙古库里 19 条全是土豆、一条苹果都没有——那个 1.00 不是「内蒙古苹果便宜」，是土豆混进了苹果的省均值。</p>
 
 <p>正确的分工是两条线：</p>
 <ul>
@@ -545,7 +545,7 @@ cd D:/crawler-course/topic2_market/src
 # 3) 验证图与库都在
 dir ..\output
 dir ..\data
-# output/ 应有 9 张图 HTML + assets/echarts.min.js
+# output/ 应有 8 张图 HTML + assets/echarts.min.js（price_trend 单日降级为空串）
 # data/market.db 快照表 + market_quote_history 历史表</code></pre>
 
 <p><strong>result.json 每个字段怎么来的</strong>：</p>
@@ -569,15 +569,15 @@ dir ..\data
 
 <pre><code># 1) 控制台：六步是否都过、有无 [警告]、组合总数是否对得上预期（默认 632，只跑苹果 248）
 # 2) result.json：offline_ready 必须是 true、db_total_rows 与库里实际行数一致
-# 3) output/：9 张图 HTML + assets/echarts.min.js 是否都在
+# 3) output/：8 张图 HTML + assets/echarts.min.js 是否都在（price_trend 单日降级为空串）
 # 断网状态下再开一遍图——能正常渲染、无空白，才算通过</code></pre>
 
 <p><strong>从 result.json 到报告</strong>：报告需要的所有数字都在 result.json 里，不需要再读数据库。</p>
 
 <ul>
 <li>数据量段：<code>db_total_rows</code>、<code>clean_report</code> 的四个剔除计数</li>
-<li>地域差异段：<code>by_prov</code> 的前后两张（最高/最低省份与均价、价差倍数）、<code>by_product</code> 的 TOP 品种。<strong>必须按品类分别写</strong>——苹果的「新疆 10.65 最高 / 辽宁 3.48 最低，3.06 倍」和土豆的「山东 1.21 最高 / 内蒙古 0.99 最低，1.22 倍」是两条结论，混成一条就是错的</li>
-<li>品类对比段：<code>by_category</code> 的均价差（苹果约 10 元/公斤 vs 土豆约 1 元/公斤），配 <code>cat_prov_bar</code> 说明「同一套地域规律在两个品类上强度不同」</li>
+<li>地域差异段：<code>by_prov</code> 的前后两张（最高/最低省份与均价、价差倍数）、<code>by_product</code> 的 TOP 品种。<strong>必须按品类分别写</strong>——苹果的「新疆 10.65 最高 / 辽宁 3.48 最低，3.06 倍」和土豆的「湖北 1.76 最高 / 河北 0.97 最低，1.81 倍」是两条结论，混成一条就是错的</li>
+<li>品类对比段：<code>by_category</code> 的均价差（苹果 6.30 元/公斤 vs 土豆 1.18 元/公斤，5.3 倍），配 <code>cat_prov_bar</code> 说明「同一套地域规律在两个品类上强度不同」</li>
 <li>价格分布段：<code>price_bins</code> 按品类分块的表（每块的占比分母是该品类总数，不是全库总数）</li>
 <li>价格走势段：<code>price_trend</code> 数组，能画趋势就引走势图，只有 1 个采集日时说明原因</li>
 <li>组合体检段：<code>combo_summary</code>，写清「这轮组合覆盖了多少、哪些被配额截断」</li>
@@ -602,7 +602,7 @@ dir ..\data
 <li><strong>完整跑一遍</strong>：上面第八节的命令按顺序执行，确认 offline_ready=true、db_total_rows 与库里实际行数一致。</li>
 <li><strong>算一笔配额账</strong>：632 个组合 × 平均 2 页，需要约 1264 个请求；每个窗口 9 个、冷却 600 秒，共几轮？整轮跑完要多久？这就是 result.json 里 rounds 是值得看的字段。</li>
 <li><strong>改坏再修好（理解前缀匹配）</strong>：把 split_place() 里的前缀匹配换成 <code>re.match(r".*?省", place)</code>，跑 tests/test_clean.py——「云南昭通市」的省名断言会失败。改回来，测试恢复绿。</li>
-<li><strong>改坏再修好（理解品类分组）</strong>：把 <code>db.query_stats()</code> 里 <code>by_prov</code> 的 SQL 改成只 <code>GROUP BY prov_short</code>（去掉 category），再跑 <code>main.py --offline</code>——省图会出现「内蒙古 0.99 元/公斤最低」这种把土豆混进苹果的假结论。改回来，恢复正确。<strong>这是本次升级最值得亲手复现一次的错误。</strong></li>
+<li><strong>改坏再修好（理解品类分组）</strong>：把 <code>db.query_stats()</code> 里 <code>by_prov</code> 的 SQL 改成只 <code>GROUP BY prov_short</code>（去掉 category），再跑 <code>main.py --offline</code>——省图会出现「内蒙古 1.00 元/公斤最低」这种把土豆混进苹果的假结论。改回来，恢复正确。<strong>这是本次升级最值得亲手复现一次的错误。</strong></li>
 <li><strong>读一次 combo_summary</strong>：打开 output/result.json，回答三个问题——combos_login_wall 是好事还是坏事？combos_rate_limited &gt; 0 时下一步该做什么？clean_report 里 converted 是几？答得出来说明这篇读懂了。</li>
 </ol></div>
 <p><strong>课题二结束。范式与课题一相同（抓→洗→存→画→说），差异（墙、503 配额、组合展开、断点续抓）全在这一篇。</strong></p>

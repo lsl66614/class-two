@@ -84,7 +84,7 @@ hr { border: none; border-top: 1px solid #cbd5e0; margin: 16px 0; }
 <li>新增 <code>offline_status()</code>：同时检查 js 在位 + HTML 无 CDN 引用，三课题 result.json 写 <code>offline_ready</code></li>
 </ol>
 <h3>验证</h3>
-<div class="ok">三课题 offline_ready=True，13 个 HTML 全部引用本地 echarts、零 CDN 引用。<code>dist_table.html</code> 是纯表格不需要 echarts，属正常。</div>
+<div class="ok">三课题 offline_ready=True，18 个图表 HTML 全部引用本地 echarts、零 CDN 引用。<code>dist_table.html</code> 是纯表格不需要 echarts，属正常。</div>
 </div>
 
 <div class="step">
@@ -1591,48 +1591,65 @@ def budget_left():
 
 <h3>四、断点续抓：整轮代码里最容易写错的一段</h3>
 <p>(31 + 48) 品种 × 8 省份 = <strong>632 个组合</strong>（只跑苹果是 248 个），每组合最多 5 页，总请求数远超一个窗口的 10 个配额。所以采集必须分轮：<strong>每轮打满 9 个预算 → 冷却 600s → 开下一轮</strong>。这带来一个新问题：红富士这个组合抓到第 3 页被预算打断，第 2 轮重启后如果从第 1 页重抓，前 2 页的配额就白花了。</p>
-<p>所以 <code>run_once()</code>（main.py:105）维护一张断点表：</p>
-<pre><code>resume = {}                    # 组合索引 i → 下次从第几页开始
-...
+<p>所以采集层要维护一张断点表。2026-12-17 的升级把它从「<code>run_once</code> 里的一个局部 dict」抽成了独立的一层 <code>src/checkpoint.py</code>，原因是那个局部 dict 只能解决<strong>同一进程内</strong>的续抓：一轮要跑 47~70 分钟，进程一退出（Ctrl-C、机器休眠、调度器被杀），<code>all_rows</code> 里已经抓到的几百条全丢，重启从第 1 个组合重来。落盘之后才算真断点。</p>
+<pre><code>ck = checkpoint.RunCheckpoint.load_or_new(fetched_at[:10])   # 按采集日分区
+if ck.done or ck.rows:
+    log.info(ck.restored_summary())        # 续上上次的进度
+all_rows = ck.rows                         # 已抓到的行直接从盘上读回
+
 while i &lt; len(combos):
-    if fetcher.budget_left() &lt;= 0:      # 预算用尽：冷却、清零、轮号 +1
-        time.sleep(cooldown); fetcher.reset_budget(budget); round_no += 1
-        continue                        # 注意：不开新组合，先把被打断的续完
-    ...
-    res = fetcher.crawl(..., start_page=resume.get(i, 1))
+    key = checkpoint.combo_key(c)
+    if ck.is_done(key):                    # 已完成的组合，不花一个配额
+        combo_report.append(dict(ck.done[key])); i += 1; continue
+
+    if fetcher.budget_left() &lt;= 0:         # 预算用尽：冷却、清零、轮号 +1
+        time.sleep(cooldown); fetcher.reset_budget(budget)
+        round_no = ck.bump_round(); continue   # 不开新组合，先把被打断的续完
+
+    res = fetcher.crawl(..., start_page=ck.start_page(key))
+    ck.append_rows(res["rows"])            # 先落盘再判断：被打断那批的行同样有价值
     if res["stop_reason"] in ("rate_limited", "network_error"):
-        resume[i] = max(1, res["pages"] + 1)   # 记断点
-        time.sleep(cooldown)                    # 不冷却就 continue 会立刻撞下一个 503
-        fetcher.reset_budget(budget)
-        continue
-    resume.pop(i, None); i += 1          # 这个组合完事了，才前进到下一个</code></pre>
+        ck.mark_resume(key, max(1, res["pages"] + 1))
+        time.sleep(cooldown); fetcher.reset_budget(budget)
+        round_no = ck.bump_round(); continue</code></pre>
 <p>三处细节：</p>
 <ul>
 <li><code>continue</code> 不推进 <code>i</code>——被打断的组合下一轮要<strong>先续完</strong>，才轮到新的组合；</li>
-<li>续抓的产出要<strong>并进同一条组合记录</strong>（<code>prev["got"] += len(res["rows"])</code>），报告里仍是一个组合，不是两条；</li>
-<li>网络抖动和 503 分开处理：网络错误冷却 <code>min(120, cooldown)</code> 短等即可，503 必须等满 600s。实测「不冷却就 continue」会连撞三次 503，每次都让封禁窗口重新计时，越重试越久。</li>
+<li><strong>组合键用 <code>category|breed|prov</code>，不用列表下标</strong>。<code>--provinces</code>/<code>--breeds</code> 一变，下标就漂移，会把 A 组合的进度安到 B 组合头上——症状是「续抓居然抓出了别的省的报价」，很难查；</li>
+<li><strong>断点按采集日分区</strong>：<code>state.json</code> 里存 <code>day</code>，隔天重跑不复用昨日断点。续抓昨日剩余组合会把两个时点的报价混进同一轮，<code>trade_date</code> 一样、<code>fetched_at</code> 差一天，历史表里看起来像同一天的两次采集；</li>
+<li>网络抖动和 503 分开处理：网络错误冷却 <code>min(120, cooldown)</code> 短等即可，503 必须等满 600s。实测「不冷却就 continue」会连撞三次 503，每次都让封禁窗口重新计时，越重试越久；</li>
+<li>整轮入库成功后 <code>ck.purge()</code> 清掉断点——断点只是过程状态，留着会让下一次「同一天重跑」误以为已完成。</li>
 </ul>
 <p>跑完后 <code>result.json</code> 的 <code>combo_summary</code> 是这轮的体检单：<code>total_combos</code>、<code>combos_with_data</code>、<code>combos_login_wall</code>（正常上限）、<code>combos_no_data</code>（该组合平台没挂报价）、<code>combos_rate_limited</code>（被配额截断，多半要再跑一轮补）、<code>rounds</code>（分了几轮）。<code>combos_rate_limited</code> 高，说明配额吃紧，别硬跑。</p>
 
 <h3>五、清洗：两个只有这个数据源才有的坑</h3>
 <p><strong>坑一：单位不归一就比不了价。</strong>行情页价格写「元/斤」，分析要「元/公斤」，换算系数 <code>JIN_TO_KG = 2.0</code>（config.py:102）。但 <code>parse_price()</code>（clean.py:55）故意<strong>不做单位白名单</strong>：「5 元/箱」也原样返回 <code>(5.0, '箱')</code>。为什么：若正则只认斤/公斤/吨，「5 元/箱」会被算成「无价格」，报告里「单位未知」永远是 0——「页面没写价」和「写了价但单位看不懂」两类原因被合并，看报告的人就分不清。归一与剔除留给 <code>clean()</code>：斤 ×2、公斤/千克/kg ×1、吨 ÷1000，其余剔除并计数。</p>
 <p><strong>坑二：产地串没有分隔符。</strong>「云南昭通市」是省名+市名连写，贪婪正则会把整串当成省名。<code>split_place()</code>（clean.py:25）不用正则猜，拿 <code>config.PROVINCES</code> 的省名表做<strong>前缀匹配</strong>，剥掉省名后再用正则拆市/县。拆不出省的报价在走势图里被排除——连「哪里的价格」都说不清的数据，混进均值只会失真。</p>
-<p><strong>坑三：多品类之后，聚合不带品类就是错的。</strong>库里同时有苹果（约 10 元/公斤）和土豆（约 1 元/公斤）之后，<code>by_prov</code> 只按 <code>prov_short</code> 分组会把土豆的 1 元算进苹果的省均值——<strong>那不是地域差异，是品类差异被误报成地域差异</strong>。实测踩过：旧查询给出「内蒙古 0.99 元/公斤最低」，而内蒙古库里只有土豆、根本没有苹果。修法是 SQL 里写 <code>GROUP BY category, prov_short</code>，单品类图只画样本最多的品类（<code>_dominant_category()</code> 自动挑），跨品类对比交给 <code>category_bar</code> 与 <code>cat_prov_bar</code> 这两张把品类当显式分组轴的图。</p>
+<p><strong>坑三：多品类之后，聚合不带品类就是错的。</strong>库里同时有苹果（约 6 元/公斤）和土豆（约 1 元/公斤）之后，<code>by_prov</code> 只按 <code>prov_short</code> 分组会把土豆的 1 元算进苹果的省均值——<strong>那不是地域差异，是品类差异被误报成地域差异</strong>。实测踩过：旧查询给出「内蒙古 1.00 元/公斤最低」，而内蒙古库里只有土豆、根本没有苹果。修法是 SQL 里写 <code>GROUP BY category, prov_short</code>，单品类图只画样本最多的品类（<code>_dominant_category()</code> 自动挑），跨品类对比交给 <code>category_bar</code> 与 <code>cat_prov_bar</code> 这两张把品类当显式分组轴的图。</p>
+
+<p><strong>坑四：品类分组修好了，榜单的「取前 N」还是错的。</strong>这是把坑三修完之后才暴露的第二层问题，三处一起改：</p>
+<table>
+<tr><th>症状</th><th>根因</th><th>修法</th></tr>
+<tr><td>品种榜里出现一个叫「苹果」的「品种」，均价 7.4 元，比红富士还高</td><td><code>product == category</code> 的行是「全国口径不筛品种」时抓到的报价，卖家没标品种，页面就把品类名填进品种位。它的均价其实是全部品种的混合值，既不是品种均价，又把其他品种的位次挤乱</td><td>聚合时加 <code>WHERE product &lt;&gt; category</code></td></tr>
+<tr><td>「高价城市 TOP15」的 15 行全是苹果，土豆的城市一个都不剩</td><td><code>by_city</code> 加了品类列后直接 <code>head(15)</code>，等于只留排在前面的品类</td><td>按品类各取各的前 N 再拼接（<code>main._top_city_per_category()</code>）</td></tr>
+<tr><td><code>by_cat_prov</code> 返回 20 行 / 13 个只有单边样本的省份，画不出对比</td><td>原 SQL 的注释声称「只留两品类齐全的省份」，SQL 里实际没有这个过滤</td><td>用 CTE 先算各省两品类的条数，再 <code>WHERE 省份 IN (SELECT 省份 ... HAVING COUNT(DISTINCT 品类) &gt;= 2)</code></td></tr>
+</table>
+<p>第三条尤其值得记：<strong>注释写着做了某件事，SQL 里没做，是最难发现的一类缺陷</strong>——读代码的人会信任注释，跳过那段 SQL。修完 <code>by_cat_prov</code> 从 20 行降到 14 行 / 7 个省份，全部两品类齐全。</p>
 
 <h3>六、验证</h3>
 <div class="ok">
 <ul>
-<li>48 条测试全过：<code>cd topic2_market &amp;&amp; ../.venv/Scripts/python.exe tests/test_clean.py</code>（覆盖价格解析、单位换算、产地拆分、<strong>多品类聚合分组</strong>、历史表写入）</li>
-<li>数据库：快照表 477 行（苹果 440 + 土豆 37）+ 历史表 292 行，23 省 86 市 30 品种；<strong>九张图</strong> + <code>result.json</code> 的 <code>offline_ready: true</code></li>
-<li>632 个组合（默认全品类）或 248 个（只跑苹果）跑完后 <code>combo_summary</code> 各计数对得上：<code>with_data + login_wall + no_data = total</code></li>
-<li>跨品类结论对得上：<strong>[苹果] 新疆 10.65 最高 / 辽宁 3.48 最低，3.06 倍；[土豆] 山东 1.21 最高 / 内蒙古 0.99 最低，1.22 倍</strong></li>
+<li>79 条测试全过：<code>cd topic2_market &amp;&amp; ../.venv/Scripts/python.exe tests/test_clean.py</code>（54 条：价格解析、单位换算、产地拆分、<strong>多品类聚合分组</strong>、历史表写入，以及上述三处聚合修正各一条回归）+ <code>tests/test_checkpoint.py</code>（25 条：断点跨日分区、组合键稳定性、续抓页码、purge）</li>
+<li>数据库：快照表 <strong>618</strong> 行（苹果 440 + 土豆 178）+ 历史表 433 行，24 省 107 市 51 品种；<strong>八张图</strong>（<code>price_trend</code> 单日降级为空串）+ <code>result.json</code> 的 <code>offline_ready: true</code></li>
+<li>632 个组合（默认全品类）或 248 个（只跑苹果）跑完后 <code>combo_summary</code> 各计数对得上：<code>with_data + login_wall + no_data = total</code>。土豆那轮实测 48 组合 / 25 有数据 / 23 平台确认无行情 / 0 配额打断 / 0 登录墙</li>
+<li>跨品类结论对得上：<strong>[苹果] 新疆 10.65 最高 / 辽宁 3.48 最低，3.06 倍；[土豆] 湖北 1.76 最高 / 河北 0.97 最低，1.81 倍</strong></li>
 </ul></div>
 
 <div class="practice"><h3>自己动手</h3>
 <ol>
 <li><strong>算一笔配额账</strong>：632 个组合 × 平均 2 页，需要约 1264 个请求；每个窗口 9 个，共几轮？每轮冷却 600s，整轮跑完要多久？这就是为什么 <code>result.json</code> 里 <code>rounds</code> 是个值得看的字段。</li>
 <li><strong>改坏再修好（理解前缀匹配）</strong>：把 <code>split_place()</code> 里的前缀匹配换成 <code>re.match(r".*?省", place)</code>，跑 <code>tests/test_clean.py</code>——「云南昭通市」的省名断言会失败。改回来，测试恢复绿。</li>
-<li><strong>改坏再修好（理解品类分组）</strong>：把 <code>db.query_stats()</code> 里 <code>by_prov</code> 的 SQL 改成只 <code>GROUP BY prov_short</code>，再跑 <code>main.py --offline</code>——省图会出现「内蒙古 0.99 元/公斤最低」这种把土豆混进苹果的假结论。改回来恢复正确。<strong>这是本次升级最值得亲手复现一次的错误。</strong></li>
+<li><strong>改坏再修好（理解品类分组）</strong>：把 <code>db.query_stats()</code> 里 <code>by_prov</code> 的 SQL 改成只 <code>GROUP BY prov_short</code>，再跑 <code>main.py --offline</code>——省图会出现「内蒙古 1.00 元/公斤最低」这种把土豆混进苹果的假结论（内蒙古库里 19 条全是土豆，一条苹果都没有）。改回来恢复正确。<strong>这是本次升级最值得亲手复现一次的错误。</strong></li>
 </ol></div>
 <p><strong>课题二结束。范式与课题一相同，差异（墙、配额、组合、断点）全在这一篇。</strong></p>
 </div>
@@ -1687,7 +1704,7 @@ if not fetcher.is_logged_in():
 _BRAND_LOOKUP = sorted((...), key=lambda p: len(p[0]), reverse=True)</code></pre>
 <p>命中别名后映射回厂商；再过一遍 <code>_SERIES_OWNER</code> 校验系列归属，防止「战神」这类通用词被误挂到不相干的厂商。归一后：联想 44 款、苹果 3 款、华硕 1 款、机械革命 1 款，另有 13 条白牌无品牌——这才是能写进报告的口径。</p>
 <p><strong>2. 型号抽取：方案说「可以利用 LLM」，本项目用规则。</strong>方案原文要求「品牌与型号」，「可以利用 LLM 从标题提取」是<strong>可选</strong>建议。这里选规则：可复现、可测（15 条型号断言）、离线可跑、不依赖 API key。判定顺序六步：苹果单独一条路（MacBook Air/Pro/Neo + 两位代数）→ 型号在系列词之后 → 型号在系列词之前（「联想Y9000P拯救者」两种排版都常见）→ 排除容量与尺寸（<code>16G</code>、<code>16英寸</code>）→ 单个数字只在跟版本词时才算（天选5 Pro、暗影精灵9 Plus）→ 尾字母归一（Y9000p → Y9000P）。<strong>实测覆盖率 46/62 = 74%</strong>，没抽到的 16 条里 13 条是白牌（无品牌无系列，没有型号可抽），3 条标题里确实没写型号。抽不到留空不猜——猜出来的型号会让「同型号均价」表变成噪声。</p>
-<p><strong>3. 成色分离：二手混排不处理，均价全失真。</strong>2026-12-16 那批 102 条里 29 条是二手（28%），二手均价 2019、全新 5326，<strong>差 2.6 倍</strong>。<code>parse_condition()</code>（clean.py:82）从标题与店铺名识别成色；品牌/系列/CPU/型号四个聚合<strong>只统计全新</strong>，成色对比单独出 <code>by_condition</code>。这条不守，品牌均价柱状图直接没法看。（当前 62 条全是全新，所以 <code>by_condition</code> 只有一行——不是聚合写错了，是这批样本里没有二手。）</p>
+<p><strong>3. 成色分离：二手混排不处理，均价全失真。</strong>2026-12-16 那批 102 条里 29 条是二手（28%），二手均价 2019、全新 5326，<strong>差 2.6 倍</strong>。<code>parse_condition()</code>（clean.py:82）从标题与店铺名识别成色；品牌/系列/CPU/型号四个聚合<strong>只统计全新</strong>，成色对比单独出 <code>by_condition</code>。这条不守，品牌均价柱状图直接没法看。（当前 279 条里 278 条全新、1 条二手，所以 <code>by_condition</code> 只有两行——不是聚合写错了，是这批样本里二手极少。）</p>
 <p><strong>4. 容量归属：没有关键词就按档位。</strong>标题里「16G 1T」「16GB+512GB」都不写「内存/固态」字样。找关键词不可靠，可靠的是真实档位不重叠：内存只有 4/8/16/24/32/64 GB，硬盘只有 256/512/1024/2048 GB。<code>extract_spec()</code>（clean.py:191）把所有容量 token 统一折算成 GB，按 <code>4~128 → 内存，128~8192 → 硬盘</code>归属。抽不到就 None，绝不猜。</p>
 <p>热度字段还有个口径问题：同一张卡片上可能是「5万+条评价」「已售20万+」「400+人种草」三种之一，可信度不同。<code>parse_heat()</code>（clean.py:134）返回 <code>(数值, 口径)</code> 两元组，库里存 <code>heat</code> + <code>heat_kind</code> 两列；散点图副标题写明「优先取评价数，缺失时退回销量」——口径不写明，纵轴含义就是假的。</p>
 
@@ -1727,14 +1744,14 @@ _BRAND_LOOKUP = sorted((...), key=lambda p: len(p[0]), reverse=True)</code></pre
 <h2>验证汇总</h2>
 <table>
 <tr><th>验证项</th><th>结果</th></tr>
-<tr><td>main.py 完整流程</td><td>6 步全过，3 张图（temp_trend / weather_pie / advice_bar），result.json 更新</td></tr>
+<tr><td>main.py 完整流程</td><td>6 步全过，4 张图（temp_trend / weather_pie / advice_bar / forecast_drift），result.json 更新</td></tr>
 <tr><td>scheduler --once</td><td>完成，最佳出行日评分 95</td></tr>
-<tr><td>test_advice.py</td><td>29 通过 / 0 失败</td></tr>
-<tr><td>test_drift.py</td><td>23 通过 / 0 失败</td></tr>
-<tr><td>课题二完整流程</td><td>477 条入库（苹果 440 + 土豆 37），9 张图，offline_ready=True</td></tr>
-<tr><td>课题三 --offline</td><td>62 条入库，8 张图（2 张降级空串），offline_ready=True</td></tr>
-<tr><td>测试合计</td><td>课题一 52 + 课题二 48 + 课题三 77 = 177 通过 / 0 失败</td></tr>
-<tr><td>三课题 HTML 引用</td><td>13 个全部本地 echarts，零 CDN</td></tr>
+<tr><td>test_advice.py</td><td>37 通过 / 0 失败</td></tr>
+<tr><td>test_drift.py</td><td>40 通过 / 0 失败</td></tr>
+<tr><td>课题二完整流程</td><td>618 条入库（苹果 440 + 土豆 178），8 张图（price_trend 单日降级），offline_ready=True</td></tr>
+<tr><td>课题三 --offline</td><td>278 条入库，7 张图（price_trend / price_change 降级空串），offline_ready=True</td></tr>
+<tr><td>测试合计</td><td>课题一 231 + 课题二 79 + 课题三 156 = 466 通过 / 0 失败</td></tr>
+<tr><td>三课题 HTML 引用</td><td>19 个产物中 18 个引用本地 echarts、零 CDN；<code>dist_table.html</code> 是纯表格不需要 echarts</td></tr>
 <tr><td>requirements.txt</td><td>uv pip compile 完整解析</td></tr>
 <tr><td>git</td><td>4 个提交（+本份文档），工作区干净</td></tr>
 </table>

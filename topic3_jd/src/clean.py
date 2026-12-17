@@ -1,7 +1,9 @@
 """
 [INPUT]: 依赖 config 的价格阈值与关键词列表；依赖 pandas
 [OUTPUT]: 导出 clean(rows) 返回 (清洗后 DataFrame, 清洗报告)。报告里的 sku_keyword_pairs
-          是去重**之前**抽出的全部 (sku, keyword) 组合，供 db 写关系表——去重后只剩一个关键词
+          是去重**之前**抽出的全部 (sku, keyword) 组合，供 db 写关系表——去重后只剩一个关键词；
+          model_multi 是被多型号并列判定剔除的型号行数。
+          另导出 is_multi_model(title) 供测试与外部复用
 [POS]: topic3_jd 的清洗层。京东标题是营销话术堆砌，本层负责抽出品牌与型号、识别规格、去重
 [PROTOCOL]: 更新本头后同步检查 topic3_jd/CLAUDE.md
 """
@@ -221,6 +223,115 @@ _VERSION_WORD = re.compile(r"^\s?(Pro|Plus|Max|Air|Ultra|SE|S)\b", re.I)
 # 苹果这类没有"系列词+数字"结构的，型号就是机型名本身。
 # Neo 是 2026 年在售的第三条产品线（MacBook Neo），只写 Air|Pro 会漏。
 _MODEL_APPLE = re.compile(r"(MacBook\s?(?:Air|Pro|Neo))(?:\s?(\d{2}))?", re.I)
+# 型号首字母必须大写：标题里 y7000P / r9000P 与 Y7000P / R9000P 并存，
+# 不归一会把同一款拆成两行（实测 y7000P 3 条、r9000P 4 条各自成组）。
+_MODEL_HEAD = re.compile(r"^[a-z]")
+
+# ---- 多型号并列判定（2026-12-17 补）----
+# 京东的通用链接会把多个型号写进同一个标题：`拯救者Y7000P/Y9000P游戏本`。
+# 这种行的价格是**该链接里最便宜那档配置**的价，不是标题里第一个型号的价。
+# 只取第一个型号会让 by_model 与 series_spread 同时失真：
+# 实测 Y7000P 47 条里 40 条是这类通用链接，均价被压到 10730；
+# 剔除后剩 28 条，均价回到 12199。series_spread 的拯救者价差从 43879 降到 40600。
+#
+# 判据是斜杠并列串：`A/B` 两侧都是型号样 token。三种写法要排除：
+#   RTX5060/5070        —— 显卡型号，不是商品型号
+#   i7-13650HX/14700HX  —— CPU 型号
+#   5050/5060/3050      —— 光秃秃的四位数字是显卡
+_MODEL_RUN = re.compile(r"[A-Za-z]{0,6}\d{1,4}[A-Za-z]{0,3}(?:\s*/\s*[A-Za-z]{0,6}\d{1,4}[A-Za-z]{0,3})+", re.I)
+# 斜杠串前面是这些前缀时，整串是硬件型号
+_HW_BEFORE = re.compile(
+    r"(?:RTX|GTX|RX|TX|GT|Core|i[3579]|R[3579]|Ultra\s?[3579]|M[1-4])[\s-]*$", re.I)
+# CPU 编号会带斜杠（`i7-13650HX/14700HX`），后半截没有 i7- 前缀，靠 token 形态挡不住。
+# 斜杠串前面出现过 i7-/R9-/Ultra 7 这类 CPU 前缀时，整段按 CPU 处理。
+_CPU_RUN_BEFORE = re.compile(r"(?:i[3579]|R[3579]|Ultra\s?[3579]|Core\s?[3579])[\s-]*-?\s*$", re.I)
+# 单字母并列：`拯救者Y7000P/X`、`小新16/Pro16` 里的 `X` 是型号后缀的省略写法。
+# 它自身不足 3 字符，但出现在斜杠并列里就是第二个型号。
+_MODEL_RUN_SHORT = re.compile(
+    r"([A-Za-z]{0,6}\d{1,4}[A-Za-z]{0,3})\s*/\s*([A-Za-z]{1,2})(?![A-Za-z0-9])")
+# 中文系列名也参与并列：`小新Pro16/小新16`、`小新Pro14/Air14/14`。
+# 两侧都带中文且至少一侧带数字，才算型号并列——`支持/退货` 这类中文短语没有数字。
+_CN_PAIR = re.compile(r"([\u4e00-\u9fa5]{2,6}[A-Za-z]{0,4}\d{1,4})\s*/\s*([\u4e00-\u9fa5]{2,6}[A-Za-z]{0,4}\d{1,4})")
+# 斜杠串里的单项若是这些形态，也不是商品型号
+_RUN_CAP = re.compile(r"^\d{1,2}(?:G|T|GB|TB|寸|英寸|代|核|Hz)$", re.I)
+_RUN_YEAR = re.compile(r"^(?:19|20)\d{2}$")
+
+
+def _run_token_ok(token: str) -> bool:
+    """斜杠串里的单项是否是"商品型号样"token。"""
+    if len(token) < 3:
+        return False
+    if _RUN_CAP.match(token) or _RUN_YEAR.match(token):
+        return False
+    # 3000-5999 的四位纯数字是显卡（5050/5070/3050），2026 年在售笔记本的显卡都在这个区间
+    if re.fullmatch(r"\d{4}", token) and 3000 <= int(token) <= 5999:
+        return False
+    # 五位数字起头的串是 CPU 编号（13650HX/14700HX）。商品型号一定带前导字母
+    # （Y7000P/R9000P/Pro16），数字起头的只有 2 位序号（16Pro/7Pro）——用位数区分。
+    if re.fullmatch(r"\d{5,}[A-Z]{0,2}", token, re.I):
+        return False
+    return True
+
+
+def _multi_by_slash(title: str) -> bool:
+    """斜杠并列判据：`A/B` 两侧都是型号样 token。不需要任何外部上下文。"""
+    # CPU 编号斜杠串（`i7-13650HX/14700HX`）整段跳过，否则后半截会被当成型号
+    cpu_spans = [(m.start(), m.end()) for m in
+                 re.finditer(r"(?:i[3579]|R[3579]|Ultra\s?[3579])[\s-]*-?\s*"
+                             r"[A-Za-z]?\d{3,5}[A-Za-z]{0,2}(?:\s*/\s*\d{3,5}[A-Za-z]{0,2})+",
+                             title, re.I)]
+    for m in _MODEL_RUN.finditer(title):
+        if any(a <= m.start() < b for a, b in cpu_spans):
+            continue
+        if _HW_BEFORE.search(title[:m.start()]):
+            continue
+        tokens = [t.strip() for t in m.group(0).split("/") if t.strip()]
+        if len({t.upper() for t in tokens if _run_token_ok(t)}) >= 2:
+            return True
+        # 全系列枚举：`天选7pro/6/5/4/3` 里 6/5/4/3 是各代序号，单个不足 3 字符被上面剔掉。
+        # 一串里出现 ≥2 个纯 1-2 位数字，就是"各代可选"的通用链接，不是单一型号。
+        if len([t for t in tokens if re.fullmatch(r"\d{1,2}", t)]) >= 2:
+            return True
+    # 单字母后缀并列：Y7000P/X
+    if _MODEL_RUN_SHORT.search(title):
+        return True
+    # 中文系列名并列：小新Pro16/小新16
+    return bool(_CN_PAIR.search(title))
+
+
+def _multi_by_vocab(title: str, vocab) -> bool:
+    """词表判据：标题里出现本系列 ≥2 个已知型号。补斜杠法抓不到的连写形态。
+
+    斜杠法漏两种写法，实测各占几条：
+        `拯救者Y7000P Y9000P电竞游戏本`（空格分隔）
+        `拯救者Y9000P冰魄白R9000P`（直接连写）
+    它们的 token 形态与正常标题一样，只能靠"这个系列有哪几个型号"反查。
+
+    **必须带词边界**：`Y7000` 是 `Y7000P` 的子串，不带边界会把单型号标题
+    `拯救者Y7000P` 判成含 Y7000 + Y7000P 两个型号。实测误判率 47% → 0。
+    """
+    if not vocab or len(vocab) < 2:
+        return False
+    up = title.upper()
+    hits = [x for x in vocab
+            if re.search(r"(?<![A-Z0-9])%s(?![A-Z0-9])" % re.escape(x.upper()), up)]
+    # 去掉互为子串的（R7000 与 R7000P 同时命中时只算一个）
+    uniq = [x for x in sorted(hits, key=len, reverse=True)
+            if not any(y != x and x.upper() in y.upper() for y in hits)]
+    return len(uniq) >= 2
+
+
+def is_multi_model(title: str | None, vocab=None) -> bool:
+    """标题是否并列了多个商品型号。是则型号无法唯一确定，调用方应置 None。
+
+    vocab 是本系列已知型号的集合（大写）。传了才做连写形态判定，
+    不传只判斜杠并列——`clean()` 分两阶段：先全表抽出型号建词表，再用词表回判。
+    """
+    if not isinstance(title, str) or not title:
+        return False
+    if _multi_by_slash(title):
+        return True
+    return bool(vocab) and _multi_by_vocab(title, vocab)
 
 
 def extract_model(title: str | None, brand: str | None,
@@ -277,7 +388,60 @@ def extract_model(title: str | None, brand: str | None,
         # 版本词属于型号（天选5 Pro 不是天选5）
         if ver:
             cand += ver.group(1)
-        return _TAIL_LOWER.sub(lambda x: x.group(1).upper(), cand)
+        # 尾字母与首字母都要归一：Y9000p → Y9000P、y7000P → Y7000P。
+        # 只归一尾部会留下 y7000P 这种首字母小写的变体，聚合里照样拆成两行。
+        cand = _TAIL_LOWER.sub(lambda x: x.group(1).upper(), cand)
+        return _MODEL_HEAD.sub(lambda x: x.group(0).upper(), cand)
+    # 兜底：中文型号词（ROG魔霸10 / 枪神10 / 斗战者战7000 / 战66 / 破晓6）。
+    # 这类没有"字母+数字"结构，上面两条规则都抓不到，但它们是真型号——
+    # 魔霸10 与魔霸新锐 2026 是两条不同产品线，不区分会让 ROG 的均价混成一团。
+    return _extract_cn_model(title)
+
+
+# ---- 中文型号词（2026-12-17 补）----
+# 前面两条规则要求型号是"字母+数字"。但 ROG、惠普、联想来酷有一批纯中文型号：
+#   ROG 魔霸10 / 魔霸新锐 / 枪神10 / 幻14
+#   惠普 战66 / 星14
+#   联想来酷 斗战者战7000 / 异能者14
+#   华硕 破晓6
+# 这些是白名单词 + 数字序号，**不能用通用正则**：实测通用"中文2-4字 + 数字"
+# 会抓到 `联想25`（25款）、`冰魄白32`（32G 内存）、`标压锐龙7`（CPU）、
+# `记本电脑32` —— 28 条命中里 17 条是噪声，噪声率 61%，不可用。
+#
+# 白名单的收录标准：**该数字不可能是屏幕尺寸**。
+#   魔霸只有 16/18 英寸 → 10 一定是代次
+#   小新有 14/15/16 英寸 → `小新16` 的 16 无法与尺寸区分，**不收**
+# 这一条标准让白名单只能覆盖 18 条（48 条里），但零误判。
+_CN_MODEL_WORDS = ["魔霸新锐", "魔霸", "枪神", "斗战者战", "异能者", "破晓", "战", "天选"]
+# 长词在前：`魔霸新锐` 必须比 `魔霸` 先匹配，否则 `魔霸新锐2026` 会被切成 `魔霸` + 空
+_CN_MODEL = re.compile(r"(?:%s)\s?(\d{1,4}(?:\.\d)?)([A-Za-z]{0,2})"
+                       % "|".join(re.escape(w) for w in _CN_MODEL_WORDS))
+# `来酷斗战者 战7000` 这类写法：品牌名与型号词之间隔了空格，白名单词只匹配到后半截。
+# 补一条"品牌名里的词 + 空格 + 型号词 + 数字"的组合规则，命中则用完整词形。
+_CN_COMPOSITE = re.compile(r"斗战者\s*战\s?(\d{1,4}(?:\.\d)?)([A-Za-z]{0,2})")
+
+
+def _extract_cn_model(title: str) -> str | None:
+    """从标题抽中文型号词。抽不到返回 None，不猜。"""
+    # 先试组合形态（`来酷斗战者 战7000`），它给出完整词形
+    comp = _CN_COMPOSITE.search(title)
+    if comp and not _SCREEN_SUFFIX.match(title[comp.end():]):
+        num, letters = comp.group(1), comp.group(2)
+        if not re.fullmatch(r"(?:19|20)\d{2}", num):
+            return f"斗战者战{num}{letters.upper()}"
+
+    for m in _CN_MODEL.finditer(title):
+        full, num, tail_letters = m.group(0), m.group(1), m.group(2)
+        word = full[:len(full) - len(num) - len(tail_letters)].strip()
+        rest = title[m.end():]
+        # 数字后面紧跟英寸/寸 → 是屏幕尺寸（异能者14.1英寸）
+        if _SCREEN_SUFFIX.match(rest):
+            continue
+        # 年份不是型号（魔霸新锐2026 的 2026 是款年）
+        if re.fullmatch(r"(?:19|20)\d{2}", num):
+            continue
+        # 尾部字母是型号的一部分（战7000P 与 战7000 是两个型号）
+        return f"{word}{num}{tail_letters.upper()}"
     return None
 
 
@@ -357,7 +521,8 @@ def _extract_keyword_pairs(df: pd.DataFrame) -> list[dict]:
 
 def clean(rows: list[dict]) -> tuple[pd.DataFrame, dict]:
     report = {"raw": len(rows), "drop_no_title": 0, "drop_no_price": 0,
-              "drop_out_of_range": 0, "drop_dup_sku": 0, "no_brand": 0, "no_model": 0}
+              "drop_out_of_range": 0, "drop_dup_sku": 0, "no_brand": 0, "no_model": 0,
+              "model_multi": 0}
 
     df = pd.DataFrame(rows)
     if df.empty:
@@ -406,6 +571,23 @@ def clean(rows: list[dict]) -> tuple[pd.DataFrame, dict]:
     # 型号（2026-12-17 升级）：方案原文要求「品牌与型号」，此前只到系列
     df["model"] = [extract_model(t, b, s) for t, b, s in
                    zip(df["title"], df["brand"], df["series"])]
+    # 多型号并列的标题（`拯救者Y7000P/Y9000P`）抽不出唯一型号：
+    # 它的价格是最便宜那档配置的价，挂在第一个型号名下会把该型号的均价拉低。
+    # 置 None 让它退出 by_model 与 series_spread，但行本身保留——
+    # 它对 by_brand / by_keyword / 散点图仍然是有效样本。
+    #
+    # 分两阶段：先用**第一遍**抽出的型号建"系列→型号词表"，再用词表回判。
+    # 一遍判不出来：`拯救者Y9000P冰魄白R9000P` 这种连写没有斜杠，
+    # 必须先知道这个系列存在 R9000P 才能发现标题里有第二个型号。
+    vocab: dict[str, set[str]] = {}
+    for s, m in zip(df["series"], df["model"]):
+        if isinstance(s, str) and isinstance(m, str) and len(m) >= 4:
+            vocab.setdefault(s, set()).add(m)
+    multi = [is_multi_model(t, vocab.get(s) if isinstance(s, str) else None)
+             for t, s in zip(df["title"], df["series"])]
+    multi = pd.Series(multi, index=df.index)
+    report["model_multi"] = int((multi & df["model"].notna()).sum())
+    df.loc[multi, "model"] = None
     report["no_model"] = int(df["model"].isna().sum())
     specs = df["title"].map(extract_spec)
     for col in ("cpu", "ram_gb", "ssd_gb", "screen_in"):

@@ -1,6 +1,6 @@
 {
   "city": "郑州",
-  "generated_at": "2026-12-17 18:57:38",
+  "generated_at": "2026-12-17 20:12:21",
   "offline_replay": true,
   "clean_report": {
     "raw": 7,
@@ -22,9 +22,9 @@
   "stale": false,
   "stale_info": {
     "stale": false,
-    "previous_generated_at": "2026-12-17 18:53:45",
+    "previous_generated_at": "2026-12-17 20:04:18",
     "age_hours": 0.1,
-    "threshold_hours": 12,
+    "threshold_hours": 18.0,
     "note": "数据新鲜"
   },
   "alarms": {

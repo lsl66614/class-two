@@ -1,15 +1,18 @@
 """
-[INPUT]: 依赖 pyecharts 的 Scatter/Bar/Pie/Line；依赖 db.query_stats 的聚合结果；依赖 common/chart_export 做离线化
-[OUTPUT]: 导出 render_price_comment_scatter / render_brand_bar / render_ram_pie /
-          render_value_top / render_price_trend
+[INPUT]: 依赖 pyecharts 的 Scatter/Bar/Pie/Line；依赖 pandas 判断缺失值；
+         依赖 db.query_stats 的聚合结果；依赖 common/chart_export 做离线化
+[OUTPUT]: 导出 render_price_comment_scatter / render_brand_bar（按渠道拆三组）/
+          render_ram_pie / render_value_top / render_price_trend / render_model_bar /
+          render_series_spread / render_keyword_bar / render_price_change
 [POS]: topic3_jd 的可视化层。散点图是课题核心（价格 vs 热度），用于筛"高性价比"；
-       走势图读历史表，只有 1 个采集日时降级返回空串
+       走势图与降价榜都读历史表，只有 1 个采集日时降级返回空串
 [PROTOCOL]: 更新本头后同步检查 topic3_jd/CLAUDE.md
 """
 
 import sys
 from pathlib import Path
 
+import pandas as pd
 from pyecharts import options as opts
 from pyecharts.charts import Bar, Line, Pie, Scatter
 
@@ -61,15 +64,31 @@ def render_price_comment_scatter(items) -> str:
 
 
 def render_brand_bar(by_brand) -> str:
+    """各品牌均价，按渠道拆成两组柱。
+
+    为什么必须拆：品牌均价混着渠道构成。实测华硕 76% 的样本是自营（ROG 旗舰店），
+    联想只有 14%。自营卖高配、第三方卖老款低配，混着算会得出「华硕比联想贵 20%」，
+    只算第三方则是「华硕比联想便宜 31%」——同一个数据两个相反结论。
+    副标题写明自营占比，读者才知道这两组柱为什么差这么远。
+    """
     if by_brand.empty:
         return ""
+    brands = by_brand["品牌"].tolist()
+    overall = [None if pd.isna(v) else int(v) for v in by_brand["均价"]]
+    direct = [None if pd.isna(v) else int(v) for v in by_brand["自营均价"]]
+    third = [None if pd.isna(v) else int(v) for v in by_brand["第三方均价"]]
+    shares = "、".join(f"{b}{int(s)}%" for b, s in
+                       zip(brands, by_brand["自营占比"]))
     bar = (
-        Bar(init_opts=opts.InitOpts(width="1000px", height="440px"))
-        .add_xaxis(by_brand["品牌"].tolist())
-        .add_yaxis("均价（元）", by_brand["均价"].tolist())
+        Bar(init_opts=opts.InitOpts(width="1000px", height="460px"))
+        .add_xaxis(brands)
+        .add_yaxis("全量均价", overall)
+        .add_yaxis("自营均价", direct)
+        .add_yaxis("第三方均价", third)
         .set_global_opts(
-            title_opts=opts.TitleOpts(title="各品牌均价对比",
-                                      subtitle="仅统计在售数≥2 的品牌"),
+            title_opts=opts.TitleOpts(
+                title="各品牌均价对比（按渠道拆分）",
+                subtitle=f"仅统计在售数≥2 的品牌；自营占比：{shares}"),
             yaxis_opts=opts.AxisOpts(name="元"),
             xaxis_opts=opts.AxisOpts(axislabel_opts=opts.LabelOpts(rotate=35)),
             tooltip_opts=opts.TooltipOpts(trigger="axis"))
@@ -188,6 +207,38 @@ def render_model_bar(by_model, top: int = 15) -> str:
             tooltip_opts=opts.TooltipOpts(trigger="axis"))
     )
     return _write(bar, "model_bar.html")
+
+
+def render_price_change(price_change, top: int = 12) -> str:
+    """跨采集日的降价/涨价排行（2026-12-17 新增）。
+
+    方案原文是「比价**与监控**」。比价是同一时刻不同商品的价格对比，
+    监控是同一商品在不同时刻的价格变化——后者此前完全缺失：
+    `price_trend` 只画均价一条线，看不出"哪一款在降"。
+
+    只取最近两个采集日：跨多日比较会被断采污染（某天没采到是缺失，不是价格变了）。
+    降幅最大的取 top 条，负值表示降价，用横向柱让标题可读。
+    """
+    if price_change is None or price_change.empty:
+        return ""
+    df = price_change.head(top).iloc[::-1]
+    labels = [f"{(r['标题'] or '')[:18]}…" for _, r in df.iterrows()]
+    bar = (
+        Bar(init_opts=opts.InitOpts(width="1000px", height=max(420, 30 * len(df) + 130)))
+        .add_xaxis(labels)
+        .add_yaxis("价差（元）", df["价差"].astype(int).tolist(),
+                   label_opts=opts.LabelOpts(position="right"))
+        .reversal_axis()
+        .set_global_opts(
+            title_opts=opts.TitleOpts(
+                title=f"降价幅度 TOP{len(df)}",
+                subtitle=f"最近两个采集日对比（{df['前采集日'].iloc[0]} → "
+                         f"{df['现采集日'].iloc[0]}）；负值=降价"),
+            xaxis_opts=opts.AxisOpts(name="元"),
+            yaxis_opts=opts.AxisOpts(axislabel_opts=opts.LabelOpts(font_size=11)),
+            tooltip_opts=opts.TooltipOpts(trigger="axis"))
+    )
+    return _write(bar, "price_change.html")
 
 
 def render_series_spread(series_spread, top: int = 12) -> str:

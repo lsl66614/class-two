@@ -30,8 +30,9 @@ import db
 import drift
 import fetcher
 
-# 超过这个时长没出新结果，就认为数据陈旧（调度没在跑，或接口一直失败）
-STALE_HOURS = 12
+# 超过这个时长没出新结果，就认为数据陈旧（调度没在跑，或接口一直失败）。
+# 阈值由采集周期推导，见 config.STALE_HOURS——写死 12 会与 cron 的 12 小时间隔撞在边界上。
+STALE_HOURS = config.STALE_HOURS
 
 
 log = logger_mod.setup("weather.main")

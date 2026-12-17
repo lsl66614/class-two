@@ -71,3 +71,8 @@ SCHEDULE_MODE = "cron"              # "cron" | "interval"
 SCHEDULE_CRON_HOURS = (9,)          # 每天 09:00
 SCHEDULE_CRON_MINUTE = 0
 SCHEDULE_INTERVAL_HOURS = 12        # SCHEDULE_MODE="interval" 时生效
+
+# 错过触发点后仍允许补跑多久（秒）。京东一轮采集是「2 关键词 × 3 页 + 换词冷却 15 秒」，
+# 实测约 3-5 分钟（单页滚动 21.7 秒 × 6 页 + 冷却）。取 30 分钟留足余量：
+# 风控导致的重试会显著拉长单轮耗时，600 秒（10 分钟）偏紧。
+MISFIRE_GRACE_SEC = 1800

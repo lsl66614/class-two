@@ -3,14 +3,15 @@
 > L2 | Parent: ../CLAUDE.md
 
 抓惠农网行情列表页的农产品报价（**苹果 + 土豆**两个品类），把「元/斤」统一成「元/公斤」，
-拆出省/市/县三级产地，入库后按品类、省份、城市、品种做聚合，出九张图与一份 `report.md`。
+拆出省/市/县三级产地，入库后按品类、省份、城市、品种做聚合，出八张图与一份 `report.md`。
 跨品类对比是本课题的第二层结论：同为产地，苹果与土豆的价差结构完全不同。
 
 ## 成员
 
 - `src/config.py`: 配置中枢。URL 模板、品类/品种/省份 ID 表（`CATEGORIES` 苹果 2001636 / 土豆 2001521，
   `BREEDS` 苹果 31 个品种 / 土豆 48 个品种）、DSN、限速、价格阈值、
-  聚合样本下限（`PROV_MIN_N`/`PRODUCT_MIN_N`）、登录墙判定
+  聚合样本下限（`PROV_MIN_N`/`PRODUCT_MIN_N`）、登录墙判定、调度参数
+  （`SCHEDULE_MODE`/`SCHEDULE_CRON_HOURS`/`MISFIRE_GRACE_SEC`）
 - `src/fetcher.py`: 采集层。`fetch_page()` / `crawl()`（支持 `start_page` 断点续抓），
   解析 `li.market-list-item` 的四个 span；请求预算 `reset_budget()` / `budget_left()`；
   `RateLimited` / `LoginWall` / `BudgetExhausted` 三种终止分开报，网络异常折成
@@ -25,25 +26,63 @@
   不是品种）；`by_cat_prov` 只留两品类都有样本的省份（单边省份画不出对比）
 - `src/analyze.py`: 可视化层。省份均价柱状、价格箱线、高价城市 TOP15、品种均价柱状、
   价格区间表与饼图、采集日均价走势（读历史表，单日降级）、品类均价柱、品类 × 省份对比。
-  单品类图（prov_bar/price_box/product_bar）只画样本最多的那个品类，
-  `_dominant_category()` 负责挑选——混画会让土豆那几根柱子被压成贴地的线
+  单品类图（prov_bar/price_box/product_bar/city_top）只画样本最多的那个品类，
+  `_dominant_category()` 负责挑选——混画会让土豆那几根柱子被压成贴地的线。
+  四张图的标题由选中的品类动态生成，不硬编码「苹果」：样本最多的品类换成土豆时标题仍正确
 - `src/logger.py`: 日志适配层。`setup(component)` 同时输出终端与 `logs/market.log`
   （按天切分，保留 30 天）。handler 装配在 `common/log_setup.py`
+- `src/checkpoint.py`: **断点层**。一轮采集要跑 40~70 分钟、632 个组合，
+  进程中途死掉原先会丢掉全部已抓行（`all_rows` 是 `main` 的局部变量，跑完才入库）。
+  `RunCheckpoint` 按采集日分区，把行**逐条追加**写 `data/.checkpoint/rows.jsonl`，
+  把进度写 `state.json`；重启时 `load_or_new()` 读回，已完成的组合直接跳过，
+  被 503 打断的组合从 `start_page` 续抓。组合键用 `category|breed|prov` 而不是列表下标——
+  下标会随 `--provinces`/`--breeds` 变化而漂移，把 A 组合的进度安到 B 组合头上
 - `src/main.py`: 编排入口。`expand_combos()` 展开「品类 × 品种 × 省份」组合（默认 632 个：
   苹果 31×8 + 土豆 48×8）；`run_once()` 按请求预算分轮次采集（每轮打满 `REQUEST_BUDGET`
-  就冷却 `RATE_LIMIT_BACKOFF` 秒再开下一轮），被打断的组合**记断点续抓**；
+  就冷却 `RATE_LIMIT_BACKOFF` 秒再开下一轮），**每个组合的进度与行都经 `RunCheckpoint` 落盘**，
+  整轮入库成功后 `purge()` 清掉断点；
+  `_top_city_per_category()` 每个品类各取前 15 个城市——直接 `head(15)` 会让样本多的品类
+  占满整张表，另一品类一个城市都不剩；
   `--offline` 从 `market_quote` 读回数据重出图，采集口径（clean_report/combos/rounds）
   继承上次真实采集，不伪造；唯一装配日志的地方
-- `src/scheduler.py`: 调度层。cron（默认每日 10:00）或 interval 二选一，`--once` 立即跑一次
+- `src/scheduler.py`: 调度层，**薄适配层**。只定义作业体 `run_once_job()`、作业名前缀
+  `market` 与日志组件名；触发方式、`misfire_grace_time`（读 `config.MISFIRE_GRACE_SEC`，
+  **7200 秒**，因为单轮实测 47~70 分钟）、启动时打印下次触发时间全部由
+  `common/scheduler_base.py` 装配。`--once` 立即跑一次
 - `src/report.py`: 报告层。读 `result.json` 生成 `output/report.md`，每个数字能指回 JSON 字段，
-  不重新计算。省份/品种/价格区间三节都按品类分块。对比基线用 coverage 无阈值口径，
-  不用过滤后的榜单 len
+  不重新计算。省份/品种/价格区间三节都按品类分块；第三节末尾另有一张**同省份跨品类对比**表，
+  数据取自 `by_cat_prov`，只列两品类都有样本的省份（单边省份画不出对比）。
+  对比基线用 coverage 无阈值口径，不用过滤后的榜单 len
 - `data/market.db`: SQLite 库
 - `logs/`: 按天切分的日志文件
 - `tests/test_clean.py`: 清洗层、存储层与多品类聚合的回归测试，54 条断言（用临时库，不碰生产数据）
-- `output/`: 九张 HTML 图（prov_bar/price_box/city_top/product_bar/dist_table/dist_pie/
+- `tests/test_checkpoint.py`: 断点层回归测试，25 条断言（重定向 `CKPT_DIR` 到临时目录）
+- `output/`: 八张 HTML 图（prov_bar/price_box/city_top/product_bar/dist_table/dist_pie/
   category_bar/cat_prov_bar）+ `price_trend.html`（单日降级为空串）+ `report.md` + `result.json`
   + `assets/echarts.min.js`
+
+## 断点续抓：40 分钟的任务不能"全丢重来"
+
+`run_once()` 原先把所有行攒在局部变量 `all_rows` 里，**跑完才一次性入库**。
+632 个组合、每轮 9 个请求 + 600 秒冷却，实测一轮 40~70 分钟。进程在这个窗口里被杀、
+机器休眠、Ctrl-C——已经抓到的几百行全部蒸发，下次从第 1 个组合重来。
+
+`RunCheckpoint` 修的是这件事，三个设计决定：
+
+1. **行落盘，进度也落盘，且行先于状态安全**。`rows.jsonl` 逐条追加并 `flush()`；
+   `append_rows()` 在写行之前先确认 `state.json` 存在——
+   否则「行文件有、状态文件无」会被 `load_or_new()` 判成全新断点并清空 `rows.jsonl`，
+   已抓的行全丢。这个顺序是测试逼出来的，不是想出来的。
+2. **组合键是 `category|breed|prov`，不是列表下标**。下标随 `--provinces`/`--breeds`
+   变化而漂移，会把 A 组合的「已完成」安到 B 组合头上。
+3. **按采集日分区，跨日不复用**。`load_or_new(day)` 发现 `state["day"] != day` 就整目录清掉。
+   昨天的半截数据今天不该续——行情已经变了。
+
+其他行为：
+- `state.json` 损坏 → 当作全新断点，不崩
+- `rows.jsonl` 最后一行被截断 → 逐行解析，坏行跳过，好行保留
+- 整轮入库成功后 `purge()`，`data/.checkpoint/` 只在该存在的时候存在
+- 恢复时打一行 `restored_summary()`：已完成几个组合、已存几行、从第几轮继续
 
 ## result.json 关键字段
 
@@ -52,12 +91,12 @@
 | `offline_ready` | 图表能否在无网机器上打开 | `false` 说明找不到 echarts.min.js，会白屏 |
 | `stale` | 上次结果距今是否超过 30 小时 | `true` 说明调度可能已停 |
 | `price_trend` | 各采集日的均价 | 只有 1 条说明历史表刚建，需再跑一天 |
-| `combo_summary` | 本轮组合的停止原因分布 | `combos_rate_limited` 高说明配额吃紧 |
-| `combos` | 每个组合的 `got`/`declared`/`stop_reason` | `stop_reason=no_data` 表示平台声明总数就是 0（本次 6 个），不是抓取失败 |
-| `coverage` | 全库无阈值 distinct 覆盖数（省份/城市/品种） | 与 `report.md` 基线对比用这一口径，不用榜单 len |
+| `combo_summary` | 本轮组合的停止原因分布 | `combos_rate_limited` 高说明配额吃紧；`combos_no_data` 是平台确认无行情，不是抓取失败 |
+| `combos` | 每个组合的 `got`/`declared`/`stop_reason` | `stop_reason=no_data` 表示平台声明总数就是 0（最近一轮 48 个组合里 23 个），不是抓取失败 |
+| `coverage` | 全库无阈值 distinct 覆盖数（省份/城市/品种） | 与 `report.md` 基线对比用这一口径，不用榜单 len。当前 24 省 / 107 市 / 51 品种 |
 | `price_bins` | **按品类分块**的价格区间分布（分布表与饼图共用） | 每块的占比合计 100%，改桶边界只改 `analyze.price_bins` |
 | `by_category` / `by_cat_prov` | 品类均价、品类 × 省份均价 | `by_cat_prov` 只含两品类都有样本的省份 |
-| `db_total_rows` | `market_quote` 总行数 | 与 `baseline` 245 行对比 |
+| `db_total_rows` | `market_quote` 总行数 | 当前 618（苹果 440 + 土豆 178） |
 | `charts` | 各图路径 | 空串说明该图数据不足被跳过 |
 
 ## 快照表回答不了"这周涨了吗"
@@ -96,8 +135,13 @@
   用它请求 `cdlist-101034-...` 直接 302 到 `/404/`。砂糖橘的真实 slug `/hangqing/shatangju/`
   已下线。**新增品类时先 curl 一次筛选 href，看返回的是不是行情页**，不要凭印象填 ID
 - **品类必须贯穿聚合**：库里两个品类后，`by_prov` 若不带 `category` 分组，
-  「最低省份」永远是土豆主产区（实测旧查询给出「内蒙古 0.99 元/公斤」，而内蒙古库里只有土豆）。
-  这不是地域差异，是品类差异。`by_prov`/`by_product`/`price_bins` 全部按品类分开
+  「最低省份」永远是土豆主产区（实测旧查询给出「内蒙古 1.00 元/公斤」，而内蒙古库里 19 条全是土豆）。
+  这不是地域差异，是品类差异。`by_prov`/`by_product`/`by_city`/`price_bins` 全部按品类分开
+- **`product == category` 的行不是品种**：那是「全国口径不筛品种」时抓到的报价，卖家没标品种，
+  页面 `product` 显示的仍是品类名。把它当品种排进品种榜，它的均价其实是全部品种的混合值，
+  既不是品种均价，又把其他品种的位次挤乱。聚合时 `WHERE product <> category`
+- **城市榜必须按品类各取各的**：`by_city` 带品类列后，直接 `head(15)` 等于只留排在前面的品类
+  （实测 15 行全是苹果，土豆的城市一个不剩），而表头写的是「高价城市 TOP」
 - **单位**：页面是「元/斤」，需 ×2 换算「元/公斤」。`JIN_TO_KG = 2.0`
 - **产地串无分隔**：「云南昭通市」是省名+市名连写，贪婪正则会把整串当省名。
   必须拿 `config.PROVINCES` 做前缀匹配，不能用正则猜
@@ -125,6 +169,7 @@ cd src && ../../.venv/Scripts/python.exe main.py --offline          # 只重出�
 cd src && ../../.venv/Scripts/python.exe scheduler.py               # 常驻调度（每日 10:00）
 cd src && ../../.venv/Scripts/python.exe scheduler.py --once        # 立即跑一次（会真的联网采集）
 cd .. && ../.venv/Scripts/python.exe tests/test_clean.py            # 清洗与历史表测试
+cd .. && ../.venv/Scripts/python.exe tests/test_checkpoint.py       # 断点层测试
 ```
 
 > `scheduler.py --once` 与 `main.py` 一样**会真实联网采集**，不是空跑验证。

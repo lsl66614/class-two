@@ -2,7 +2,8 @@
 [INPUT]: 依赖 config.DSN；依赖 sqlalchemy
 [OUTPUT]: 导出 init_schema()、upsert_items(df, fetched_at, keyword_pairs=None) 返回写入行数、
           insert_price_history(df) 返回追加行数、
-          query_stats() 返回分析用聚合（含按采集日的价格走势）
+          query_stats() 返回分析用聚合（by_brand 带渠道拆分、price_trend 按采集日均价、
+          price_change 按 sku 的跨日价差）
 [POS]: topic3_jd 的存储层。jd_item 存"当前值"（唯一键 sku 幂等覆盖），
        jd_price_history 存"每次采集的价格"（主键含 fetched_date，只追加）。
        jd_item_keyword 存 sku↔关键词的多对多关系——同一商品会同时出现在多个搜索结果里，
@@ -399,10 +400,23 @@ def query_stats() -> dict[str, pd.DataFrame]:
             FROM jd_item WHERE price IS NOT NULL
         """), conn)
         new_items = items[items["condition"] == "全新"]
+        # 品牌维度必须同时给渠道构成，否则排名是渠道假象。
+        # 实测：华硕 21 条里 16 条是 ROG 京东自营旗舰店（76% 自营），联想 208 条里只有 29 条自营（14%）。
+        # 自营店卖的是高配（ROG 枪神 33499、Y9000P 至尊版 48999），第三方卖的是老款低配。
+        # 直接比全量均价会得出「华硕比联想贵 20%」，只比第三方则是「华硕比联想便宜 31%」——
+        # 两个结论差 51 个百分点，全靠渠道构成翻转。不拆渠道，这个排名没有决策价值。
+        #
+        # 自营判据是店铺名含「自营」，不是店铺名等于某个固定串：京东自营旗舰店有
+        # 「联想京东自营旗舰店」「ROG京东自营旗舰店」「Apple产品京东自营旗舰店」等多种命名。
         by_brand = pd.read_sql(text("""
             SELECT brand AS 品牌, COUNT(*) AS 在售数,
                    ROUND(AVG(price),0) AS 均价,
-                   ROUND(MIN(price),0) AS 最低, ROUND(MAX(price),0) AS 最高
+                   ROUND(MIN(price),0) AS 最低, ROUND(MAX(price),0) AS 最高,
+                   SUM(CASE WHEN shop LIKE '%自营%' THEN 1 ELSE 0 END) AS 自营数,
+                   ROUND(AVG(CASE WHEN shop LIKE '%自营%' THEN price END),0) AS 自营均价,
+                   ROUND(AVG(CASE WHEN shop NOT LIKE '%自营%' THEN price END),0) AS 第三方均价,
+                   ROUND(100.0 * SUM(CASE WHEN shop LIKE '%自营%' THEN 1 ELSE 0 END)
+                         / COUNT(*), 0) AS 自营占比
             FROM jd_item WHERE brand IS NOT NULL AND condition = '全新'
             GROUP BY brand HAVING 在售数>=2 ORDER BY 均价 DESC
         """), conn)
@@ -471,8 +485,39 @@ def query_stats() -> dict[str, pd.DataFrame]:
             FROM jd_price_history WHERE condition = '全新' AND price IS NOT NULL
             GROUP BY fetched_date ORDER BY fetched_date
         """), conn)
+        # 按 sku 的跨日价差（2026-12-17 补）：方案写的是「比价与监控」，
+        # 但此前只有比价——price_trend 只给均价一条线，回答不了"这款降价了吗"。
+        # 历史表建好了却只用来画均价线，等于把最有决策价值的一列空着。
+        #
+        # 只取**最近两个采集日**：跨多日比较会被中间断采污染（某天没采到就是缺失，
+        # 不是价格变了）。用窗口函数取每 sku 最后两条，再自连接算差。
+        # 同日重跑只留一行（主键保证），所以这里的两条一定是两个不同采集日。
+        price_change = pd.read_sql(text("""
+            WITH ranked AS (
+                SELECT sku, title, price, fetched_date,
+                       ROW_NUMBER() OVER (PARTITION BY sku ORDER BY fetched_date DESC) AS rn
+                FROM jd_price_history
+                WHERE condition = '全新' AND price IS NOT NULL
+            ),
+            last2 AS (
+                SELECT sku, title,
+                       MAX(CASE WHEN rn = 1 THEN price END) AS 现价,
+                       MAX(CASE WHEN rn = 2 THEN price END) AS 前价,
+                       MAX(CASE WHEN rn = 1 THEN fetched_date END) AS 现采集日,
+                       MAX(CASE WHEN rn = 2 THEN fetched_date END) AS 前采集日
+                FROM ranked WHERE rn <= 2 GROUP BY sku
+            )
+            SELECT sku AS sku, title AS 标题, 前价, 现价,
+                   ROUND(现价 - 前价, 0) AS 价差,
+                   ROUND(100.0 * (现价 - 前价) / 前价, 1) AS 涨跌幅,
+                   前采集日, 现采集日
+            FROM last2
+            WHERE 前价 IS NOT NULL AND 现价 IS NOT NULL
+            ORDER BY 价差 ASC
+        """), conn)
     return {"items": new_items, "all_items": items, "by_brand": by_brand,
             "by_series": by_series, "by_cpu": by_cpu,
             "by_model": by_model, "series_spread": series_spread,
             "by_keyword": by_keyword,
-            "by_condition": by_condition, "price_trend": price_trend}
+            "by_condition": by_condition, "price_trend": price_trend,
+            "price_change": price_change}
