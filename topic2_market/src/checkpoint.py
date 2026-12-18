@@ -1,6 +1,7 @@
 """
 [INPUT]: 依赖 config.DATA_DIR 定位断点目录；依赖 json / pathlib 做读写
 [OUTPUT]: 导出 RunCheckpoint 类与 combo_key()，提供「已完成的组合 + 已抓到的行」落盘与恢复；
+          state.json 原子写（先写 state.json.tmp 再 os.replace），写盘中断不留半截状态；
           resume 条目为 {"page": 起始页, ...meta}（mark_resume 可带 got/declared/pages，
           resume_meta 读回），兼容旧版纯 int 的 resume 值
 [POS]: topic2_market 的断点层。一轮采集跨 47-70 分钟、中途必然被 503 打断，
@@ -13,6 +14,7 @@
 """
 
 import json
+import os
 from pathlib import Path
 
 import config
@@ -110,14 +112,22 @@ class RunCheckpoint:
                 continue
 
     def _save_state(self) -> None:
+        """原子写 state.json：先写 .tmp 再 os.replace。
+
+        write_text 是「截断 + 重写」：写到一半进程被杀，state.json 只剩半截 →
+        下次 load_or_new 判成损坏断点并 purge()，把 rows.jsonl 里已抓的行一起删掉。
+        同目录 os.replace 是原子的：要么旧内容，要么新内容，没有半截。
+        """
         CKPT_DIR.mkdir(parents=True, exist_ok=True)
-        STATE_FILE.write_text(json.dumps({
+        tmp = STATE_FILE.with_name(STATE_FILE.name + ".tmp")
+        tmp.write_text(json.dumps({
             "day": self.day,
             "round": self.round_no,
             "done": self.done,
             "resume": self.resume,
             "flushed": self.flushed,
         }, ensure_ascii=False, indent=1), encoding="utf-8")
+        os.replace(tmp, STATE_FILE)
 
     # ---------------- 进度 ----------------
 

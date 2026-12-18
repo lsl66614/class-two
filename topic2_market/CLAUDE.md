@@ -10,11 +10,13 @@
 
 - `src/config.py`: 配置中枢。URL 模板、品类/品种/省份 ID 表（`CATEGORIES` 苹果 2001636 / 土豆 2001521，
   `BREEDS` 苹果 31 个品种 / 土豆 48 个品种）、DSN、限速、价格阈值、
-  聚合样本下限（`PROV_MIN_N`/`PRODUCT_MIN_N`）、登录墙判定、调度参数
+  聚合样本下限（`PROV_MIN_N`/`PRODUCT_MIN_N`/`CAT_PROV_MIN_N`）、登录墙判定、调度参数
   （`SCHEDULE_MODE`/`SCHEDULE_CRON_HOURS`/`MISFIRE_GRACE_SEC`）、
   每日定时采集的省份口径 `DAILY_PROVINCES = ("全国",)`（79 组合 ≈ 1.5~2 小时；
   全量 632 组合要 12~14 小时，跨天会与次日任务撞车）
-- `src/fetcher.py`: 采集层。`fetch_page()` / `crawl()`（支持 `start_page` 断点续抓），
+- `src/fetcher.py`: 采集层。`fetch_page()` / `crawl(..., start_page, already_got)`（支持断点续抓；
+  `already_got` 是续抓前已累计的条数，判 `reached_total` 时按 `already_got + len(all_rows)`，
+  不传就会多打一页并被记成 `no_data`），
   解析 `li.market-list-item` 的四个 span；请求预算 `reset_budget()` / `budget_left()`；
   `crawl()` 的 `stop_reason` 共九种：`reached_total` / `max_pages` / `login_wall` /
   `no_data` / `structure_changed` / `rate_limited` / `budget_exhausted` / `http_error` /
@@ -25,8 +27,10 @@
   （页面改版或被拦截）。逐页明细走 `log.debug`，组合级结论由 `main` 记 `log.info`
 - `src/clean.py`: 清洗层。价格解析、斤→公斤换算、产地拆省市区、异常值剔除
 - `src/db.py`: 存储层。两张表：`market_quote`（最新快照，唯一键 `(category, trade_date, product, place)` 幂等覆盖，
-  含 `breed_filter` 列）、`market_quote_history`（每次采集的报价，主键含 `fetched_date`，只追加）。
-  `query_stats()` 返回 `by_prov`/`by_product`/`by_city`（**均带 `品类` 列**）、`by_category`、`by_cat_prov`、
+  含 `breed_filter` 列；`upsert_quotes` 的 `ON CONFLICT DO UPDATE` 覆盖全部业务列，含 `province_filter`）、
+  `market_quote_history`（每次采集的报价，主键含 `fetched_date`，只追加）。
+  `query_stats()` 返回 `by_prov`/`by_product`/`by_city`（**均带 `品类` 列**）、`by_category`、`by_cat_prov`
+  （每省每品类 `HAVING 条数>=CAT_PROV_MIN_N`，与 `PROV_MIN_N` 同档 5）、
   `by_breed_prov`（**同品种跨省**，`GROUP BY 品类,品种,省 HAVING 条数>=PROV_MIN_N`，
   再用 `transform(nunique)>=2` 只留跨 ≥2 省的品种）、`coverage`（无阈值 distinct 覆盖数，
   供报告对比基线）、`price_trend`（**按采集日 × 品类**，`GROUP BY 采集日,品类`，
@@ -50,7 +54,8 @@
 - `src/checkpoint.py`: **断点层**。一轮采集要跑 40~70 分钟、632 个组合，
   进程中途死掉原先会丢掉全部已抓行（`all_rows` 是 `main` 的局部变量，跑完才入库）。
   `RunCheckpoint` 按采集日分区，把行**逐条追加**写 `data/.checkpoint/rows.jsonl`，
-  把进度写 `state.json`；重启时 `load_or_new()` 读回，已完成的组合直接跳过，
+  把进度**原子写** `state.json`（先写 `state.json.tmp` 再 `os.replace`，写盘中断不留半截文件，
+  半截的 state 会被 `load_or_new()` 判成损坏并连 `rows.jsonl` 一起 purge）；重启时 `load_or_new()` 读回，已完成的组合直接跳过，
   被 503 打断的组合从 `start_page` 续抓。组合键用 `category|breed|prov` 而不是列表下标——
   下标会随 `--provinces`/`--breeds` 变化而漂移，把 A 组合的进度安到 B 组合头上。
   `mark_resume(key, page, meta=None)` 把该组合已拿到的 `got`/`declared`/`pages` 一起写进
@@ -87,9 +92,11 @@
   为真时加一行「本轮提前退出，断点已保留，下次启动接着采」
 - `data/market.db`: SQLite 库
 - `logs/`: 按天切分的日志文件
-- `tests/test_clean.py`: 清洗层、存储层与多品类聚合的回归测试，54 条断言（用临时库，不碰生产数据）
-- `tests/test_checkpoint.py`: 断点层回归测试，43 条断言（重定向 `CKPT_DIR` 到临时目录；
-  含增量入库游标 commit / 跨进程重启 / ingests 异常游标不动 / 状态与行不同步夹游标 / purge 清游标）
+- `tests/test_clean.py`: 清洗层、存储层与多品类聚合的回归测试，58 条断言（用临时库，不碰生产数据；
+  含 by_cat_prov 每省每品类下限 CAT_PROV_MIN_N、upsert 更新 province_filter）
+- `tests/test_checkpoint.py`: 断点层回归测试，47 条断言（重定向 `CKPT_DIR` 到临时目录；
+  含增量入库游标 commit / 跨进程重启 / ingests 异常游标不动 / 状态与行不同步夹游标 / purge 清游标 /
+  state.json 原子写不留 .tmp 且 os.replace 失败不污染旧状态）
 - `tests/test_incremental_commit.py`: 端到端验证「崩溃时已完成组合已在库里」，8 条断言
 - `tests/test_stale.py`: 陈旧检测基准回归，14 条断言（库内 fetched_at 老、result.json generated_at 新时
   必须判 stale=True，防止离线重放洗掉陈旧状态）
@@ -99,11 +106,12 @@
 - `tests/test_price_trend.py`: 均价走势按品类拆线的回归，18 条断言（price_trend 按
   (采集日,品类) 分组、均价不跨品类混算、图里每品类一条线、单采集日降级、
   旧 result.json 无「品类」列兼容）
-- `tests/test_fetcher_resilience.py`: 采集层健壮性回归，34 条断言（`crawl()` 的 7 种
+- `tests/test_fetcher_resilience.py`: 采集层健壮性回归，37 条断言（`crawl()` 的 7 种
   stop_reason 映射；`_get_html` 把 429/503 归 RateLimited 且只发 1 次请求、404 抛 HTTPError
   且不重试；run_once 连续 network_error 达 `NETWORK_MAX_RETRIES` 退出、`rounds` 不涨、
   `interrupted=True`、断点保留且 resume 条目带 got/declared/pages；连续 structure_changed
-  3 次退出；http_error 只跳该组合；重启后 resume 的 got 接回；旧 int 格式断点兼容）
+  3 次退出；http_error 只跳该组合；重启后 resume 的 got 接回；旧 int 格式断点兼容；
+  续抓传 `already_got` 后 `reached_total` 成立，不多打一页）
 - `output/`: 十张 HTML 图（prov_bar/price_box/city_top/product_bar/dist_table/dist_pie/
   category_bar/cat_prov_bar/`breed_prov_bar` + `price_trend.html`，后者单日降级为空串）
   + `report.md` + `result.json` + `assets/echarts.min.js`
@@ -150,6 +158,9 @@
   → 认定页面改版或被拦截，`interrupted=True` 退出并保断点。
 - **resume 带上进度**：`mark_resume` 写 `{"page", "got", "declared", "pages"}`；重启续抓用
   `resume_meta` 重建该组合的 prev，`got` 接着算不归零。旧 int 格式仍可读。
+- **续抓 reached_total（12-19 补）**：续抓时 `len(all_rows)` 只算本次的行，`>= total` 永远不成立，
+  会多打一页并被记成 `no_data`（12-18 青苹果：`got=2, declared=17, pages=3, stop_reason=no_data`）。
+  `crawl` 新增 `already_got`，比较改为 `already_got + len(all_rows) >= total`，`main` 传 `prev["got"]`。
 
 `result.json` 里 `combo_summary.rounds=47` 是旧记账（含 38 次网络重试 bump）留下的历史值，不重算；
 新字段 `combos_http_error` / `combos_structure_changed` / `interrupted` 从下一次真实采集起才有。
@@ -167,7 +178,7 @@
 | `coverage` | 全库无阈值 distinct 覆盖数（省份/城市/品种） | 与 `report.md` 基线对比用这一口径，不用榜单 len。当前 24 省 / 111 市 / 50 品种（12-18 末轮） |
 | `price_bins` | **按品类分块**的价格区间分布（分布表与饼图共用） | 每块的占比合计 100%，改桶边界只改 `analyze.price_bins` |
 | `price_bins_by_breed` | **按品种分块**的价格区间分布（键为「品类/品种」） | 样本≥`PRODUCT_MIN_N` 的品种才列入；报告第六节取主流/次主流档 |
-| `by_category` / `by_cat_prov` | 品类均价、品类 × 省份均价 | `by_cat_prov` 只含两品类都有样本的省份 |
+| `by_category` / `by_cat_prov` | 品类均价、品类 × 省份均价 | `by_cat_prov` 只含两品类都有样本的省份，且每省每品类 ≥ `CAT_PROV_MIN_N`（5）条，与 `by_prov` 同门槛 |
 | `by_breed_prov` | **同品种跨省**均价（每行 = 品类+品种+省） | 只含同品种跨 ≥2 省、每省≥`PROV_MIN_N` 条的品种；报告「同品种跨省对比」与 `breed_prov_bar.html` 的数据源 |
 | `db_total_rows` | `market_quote` 总行数 | 随采集增长，读 result.json 实时值，不写死数字 |
 | `charts` | 各图路径（10 张） | 空串说明该图数据不足被跳过 |

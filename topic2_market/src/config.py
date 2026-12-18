@@ -1,7 +1,8 @@
 """
 [INPUT]: 依赖 pathlib 定位项目根
 [OUTPUT]: 导出路径常量、品类映射 CATEGORIES、品种映射 BREEDS、省份映射 PROVINCES、
-          DSN、请求头、限速参数、登录墙判定阈值、网络重试上限（NETWORK_MAX_RETRIES /
+          DSN、请求头、限速参数、登录墙判定阈值、聚合样本下限（PROV_MIN_N /
+          PRODUCT_MIN_N / CAT_PROV_MIN_N）、网络重试上限（NETWORK_MAX_RETRIES /
           NETWORK_RETRY_WAIT / NETWORK_RETRY_WAIT_MAX）与页面结构异常阈值 STRUCTURE_MAX_STREAK
 [POS]: topic2_market/src 的配置中枢。品种/省份/品类 ID 全部来自实测（2026-12-17 从
        /hangqing/cdlist-2001636-0-0-0-0-1/ 的筛选控件 <a href> 逐条解析），改动前必须重抓页面核对
@@ -148,6 +149,10 @@ JIN_TO_KG = 2.0              # 1 公斤 = 2 斤
 #   提到 5 条挡住"一条报价霸榜"。
 PROV_MIN_N = 5
 PRODUCT_MIN_N = 5
+# 同省份跨品类对比（by_cat_prov）的每省每品类下限，与 PROV_MIN_N 同档（5）。
+# 2026-12-19 从硬编码的 3 统一过来：3 条门槛放进了广东土豆（3 条）、新疆土豆（3 条），
+# 造出「10.8 倍」「7.3 倍」的价差——同一批省在 by_prov 里被 5 条门槛挡掉，两张表打架。
+CAT_PROV_MIN_N = 5
 
 # ---- 调度（scheduler.py 用）----
 # 默认每天跑一次。行情本身是日粒度（trade_date 只到天），

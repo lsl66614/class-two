@@ -262,5 +262,41 @@ check("by_cat_prov 保留的省份两品类齐全",
       set(cps.query("省份=='山东'")["品类"]) == {"苹果", "土豆"},
       f"得到 {cps.to_dict('records')}")
 
+# 修正四（2026-12-19）：by_cat_prov 的每省每品类下限与 PROV_MIN_N 统一（CAT_PROV_MIN_N=5）。
+# 旧 SQL 硬编码 3，12-18 结果里广东土豆 3 条、新疆土豆 3 条因此进了跨品类表，
+# 给出 10.8 倍 / 7.3 倍价差；同一批省在 by_prov 里被 5 条门槛挡掉，两张表口径打架。
+# 造一个两品类各 4 条的河南：两边都有样本，但 4 < 5 → 不该进表。
+rows4 = []
+for cat, prod, price in (("苹果", "红富士", 8.0), ("土豆", "荷兰15", 1.0)):
+    for i in range(4):
+        rows4.append({**P, "category": cat, "product": prod,
+                      "place": f"河南郑州市{i}县", "prov_short": "河南",
+                      "city": "郑州市", "price_kg": price})
+db.upsert_quotes(pd.DataFrame(rows4), "2026-12-17 11:50:00")
+st4 = db.query_stats()
+cps4 = st4["by_cat_prov"]
+check("每省每品类 4 条（< CAT_PROV_MIN_N=5）不进 by_cat_prov",
+      "河南" not in set(cps4["省份"]), f"得到 {sorted(set(cps4['省份']))}")
+check("同一门槛下 by_prov 也不收 4 条的河南（两榜口径一致）",
+      "河南" not in set(st4["by_prov"]["省份"]),
+      f"得到 {sorted(set(st4['by_prov']['省份']))}")
+check("by_cat_prov 每行条数 >= CAT_PROV_MIN_N",
+      (cps4["条数"] >= config.CAT_PROV_MIN_N).all(), f"得到 {cps4.to_dict('records')}")
+
+# ==================== province_filter 随 upsert 更新 ====================
+print("\n[province_filter 更新]")
+# upsert_quotes 的 ON CONFLICT DO UPDATE 原先漏了 province_filter 列：
+# 同一行被别的省份口径重抓时，这一列冻结在第一次写入的值。
+row_pf = {**P, "category": "苹果", "product": "红富士", "place": "山东烟台市1县",
+          "prov_short": "山东", "city": "烟台市", "price_kg": 10.0,
+          "province_filter": "全国"}
+db.upsert_quotes(pd.DataFrame([row_pf]), "2026-12-17 12:00:00")
+with sqlite3.connect(_tmp) as c:
+    pf = c.execute(
+        "SELECT province_filter FROM market_quote "
+        "WHERE category='苹果' AND place='山东烟台市1县'").fetchone()[0]
+check("同唯一键再次 upsert 时 province_filter 跟着更新（不再冻结旧值）",
+      pf == "全国", f"得到 {pf!r}")
+
 print(f"\n===== {PASS} 通过 / {FAIL} 失败 =====")
 sys.exit(1 if FAIL else 0)

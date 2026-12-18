@@ -296,7 +296,11 @@ def run_once(combos: list[dict] | None = None, max_pages: int | None = None,
             res = fetcher.crawl(c["category"], config.CATEGORIES[c["category"]],
                                 c["breed"], c["breed_id"],
                                 c["prov"], c["prov_id"],
-                                max_pages=max_pages, start_page=start)
+                                max_pages=max_pages, start_page=start,
+                                # 续抓前已累计的条数：crawl 用它判断是否已收满声明总数。
+                                # 不传的话 len(all_rows) 只算本次续抓的行，reached_total
+                                # 永远判不出来，会多打一页并被记成 no_data。
+                                already_got=prev["got"] if prev else 0)
 
             if res["stop_reason"] != "network_error":
                 net_fail_streak = 0

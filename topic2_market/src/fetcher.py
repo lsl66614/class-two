@@ -3,12 +3,14 @@
 [OUTPUT]: 导出 RateLimited / LoginWall / BudgetExhausted 三个异常；
           reset_budget(limit) / budget_left() 管理请求预算；
           导出 parse_page(html, page)、fetch_page(cat_id, breed_id, prov_id, page)、
-          crawl(cat_name, cat_id, breed_name, breed_id, prov_name, prov_id, max_pages, start_page)
+          crawl(cat_name, cat_id, breed_name, breed_id, prov_name, prov_id, max_pages, start_page, already_got)
 [POS]: topic2_market 的采集层。只做"拿 HTML → 抽 li.market-list-item → 四字段 + 页状态"，
        单位换算与异常判定交给 clean。stop_reason 九种必须分开报（reached_total / max_pages /
        login_wall / no_data / structure_changed / rate_limited / budget_exhausted / http_error /
        network_error）：503 与 429 都归 rate_limited；HTTPError 归 http_error 且 tenacity 不重试；
        0 条且无声明总数是 structure_changed（页面改版/被拦截），有声明 0 是 no_data。
+       续抓必须传 already_got（续抓前已累计的条数），reached_total 才按 already_got + 本次行数判，
+       否则会多打一页并被记成 no_data。
        逐页明细走 debug，组合级结论由 main 记 info
 [PROTOCOL]: 更新本头后同步检查 topic2_market/CLAUDE.md
 """
@@ -150,7 +152,8 @@ def fetch_page(cat_id: int, breed_id: int, prov_id: int,
 def crawl(cat_name: str, cat_id: int, breed_name: str, breed_id: int,
           prov_name: str, prov_id: int,
           max_pages: int = config.MAX_PAGES,
-          start_page: int = 1) -> dict:
+          start_page: int = 1,
+          already_got: int = 0) -> dict:
     """按页翻，直到登录墙、无数据、到达声明总数、页数上限或预算用尽。
 
     返回结构化结果而不是裸列表：调用方要能报告"这个组合为什么只有 N 条"——
@@ -165,6 +168,10 @@ def crawl(cat_name: str, cat_id: int, breed_name: str, breed_id: int,
     由 main 决定要不要入库——丢了就白花配额了。
 
     start_page 让被预算打断的组合从断点续抓，而不是下一轮从头再花一遍配额。
+    already_got 是续抓前该组合已累计收到的条数（断点 resume_meta 的 got）：
+    len(all_rows) 只算本次从 start_page 起收到的行，不加上它，
+    already_got + len(all_rows) >= total 永远不成立——12-18 青苹果续抓就因此
+    多打了第 3 页（0 条）并被记成 no_data。start_page == 1 时传 0。
     """
     all_rows: list[dict] = []
     total = None
@@ -204,7 +211,7 @@ def crawl(cat_name: str, cat_id: int, breed_name: str, breed_id: int,
                 r["province_filter"] = prov_name
             all_rows.extend(rows)
 
-            if total is not None and len(all_rows) >= total:
+            if total is not None and already_got + len(all_rows) >= total:
                 stop_reason = "reached_total"
                 break
     except BudgetExhausted as e:

@@ -153,7 +153,8 @@ cd topic3_jd && ../.venv/Scripts/python.exe tests/test_health.py
   被打断的组合记断点续抓，不从头重来
 - **多品类后聚合必须带品类分组**：苹果 6 元/公斤、土豆 1 元/公斤，混算会把"最低省份"
   判成土豆产区。`by_prov`/`by_product`/`by_city`/`price_bins` 全部按品类分开，
-  单品类图只画样本最多的那个；`by_cat_prov` 只保留**两品类都有样本**的省份（单边省份画不出对比）
+  单品类图只画样本最多的那个；`by_cat_prov` 只保留**两品类都有样本**的省份（单边省份画不出对比），
+  且每省每品类 ≥ `CAT_PROV_MIN_N`（5）条，与 `by_prov` 同门槛
 - **`product == category` 的行不是品种**：那是「全国口径不筛品种」时抓到的报价，卖家没标品种，
   页面 `product` 显示的就是品类名。把它当成叫「苹果」的品种排进品种榜，它的均价其实是
   全部品种的混合值，既不是品种均价，又把其他品种的位次挤乱。聚合时 `WHERE product <> category`
@@ -232,17 +233,18 @@ cd topic3_jd && ../.venv/Scripts/python.exe tests/test_health.py
   报告与答辩里用到就必须声明
 - **测试**：三课题都有 `tests/test_*.py`，纯 assert 脚本、无 pytest 依赖，用临时库隔离不碰生产数据。
   课题一 231 条（规则 37 + 预警 43 + 漂移 40 + 存储 19 + 采集 12 + 种子 19 + 离线 23 + 报告 38），
-  课题二 194 条（清洗 54：清洗 + 历史表 + 多品类聚合 + 三处聚合修正；断点 43：跨日分区、组合键、
-  续抓页码、purge + 增量入库游标 commit / 跨进程重启 / 异常游标不动；端到端增量入库 8；
+  课题二 205 条（清洗 58：清洗 + 历史表 + 多品类聚合 + 三处聚合修正 + by_cat_prov 下限
+  + province_filter 更新；断点 47：跨日分区、组合键、续抓页码、purge + 增量入库游标
+  commit / 跨进程重启 / 异常游标不动 + state.json 原子写；端到端增量入库 8；
   陈旧检测 14；同品种跨省口径 23：by_breed_prov 跨省过滤、product=category 排除、
   品种级分箱、报告数字指回 result.json；走势分品类 18：按采集日×品类分组、均价不混算、
-  图两条线、单日降级、旧 result.json 兼容；采集层健壮性 34：network_error 封顶、
-  http_error、structure_changed、429 → RateLimited、resume 带 got），
+  图两条线、单日降级、旧 result.json 兼容；采集层健壮性 37：network_error 封顶、
+  http_error、structure_changed、429 → RateLimited、resume 带 got、续抓 already_got 判 reached_total），
   课题三 156 条（清洗 131：型号抽取 + 多型号剔除 + 中文型号白名单 + CPU 归一 +
   跨关键词归属 + 品牌渠道拆分 + 历史表当天作用域 + 跨日降价榜；健康状态 25：登录/风控拦截落盘、
   stale 判定区分「调度器死了」与「被登录态挡住」），
   `common/` 37 条（调度装配 37：三课题触发时刻/宽限/作业 id 不串味、interval 模式、
-  位置参数透传、启动监听器与 `on_start` 回调、`hasattr` 的真实行为）。**合计 618 条**。
+  位置参数透传、启动监听器与 `on_start` 回调、`hasattr` 的真实行为）。**合计 629 条**。
   改清洗规则、聚合口径或历史表写入后必须重跑对应课题的测试
 
 ## 分层约定（三个课题一致）

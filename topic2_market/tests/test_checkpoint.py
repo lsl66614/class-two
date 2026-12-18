@@ -250,6 +250,46 @@ ck = checkpoint.RunCheckpoint.load_or_new("2026-12-18")
 check("purge 后重启游标也是零", ck.flushed == 0,
       "游标不清零会让下一轮从错误的偏移开始、漏提交整批行")
 
+# ---------------------------------------------------------------
+print("\n[13] state.json 原子写（中途失败不毁旧文件）")
+# ---------------------------------------------------------------
+# write_text 是截断重写：写到一半被杀 → state.json 半截 → load_or_new 当损坏断点
+# 并 purge()，连 rows.jsonl 一起删。改成 .tmp + os.replace 后，旧文件要么完整保留、
+# 要么被完整替换。
+fresh_day("2026-12-17")
+ck = checkpoint.RunCheckpoint.load_or_new("2026-12-17")
+ck.append_rows([{"r": 1}, {"r": 2}])
+ck.mark_resume(checkpoint.combo_key(c1), 2)
+tmp_name = checkpoint.STATE_FILE.name + ".tmp"
+check("成功写入后不残留 .tmp 文件",
+      not checkpoint.STATE_FILE.with_name(tmp_name).exists())
+good = checkpoint.STATE_FILE.read_text(encoding="utf-8")
+
+_orig_replace = checkpoint.os.replace
+
+
+def _boom_replace(src, dst):
+    raise OSError("模拟断电：替换前失败")
+
+
+checkpoint.os.replace = _boom_replace
+raised = False
+try:
+    try:
+        ck.mark_done(checkpoint.combo_key(c1), {"breed": "红富士", "prov": "山东"})
+    except OSError:
+        raised = True
+finally:
+    checkpoint.os.replace = _orig_replace
+
+check("写 state 中途失败会抛出（不静默吞）", raised)
+check("旧 state.json 仍是完整可读的旧内容",
+      json.loads(checkpoint.STATE_FILE.read_text(encoding="utf-8")) == json.loads(good))
+ck_after = checkpoint.RunCheckpoint.load_or_new("2026-12-17")
+check("失败后重启：已落盘行还在、没被当成损坏断点 purge 掉",
+      len(ck_after.rows) == 2,
+      f"得到 {len(ck_after.rows)} 行")
+
 print("\n" + "=" * 60)
 print(f"===== {PASS} 通过 / {FAIL} 失败 =====")
 print("=" * 60)

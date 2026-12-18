@@ -5,6 +5,7 @@
 [POS]: 采集层健壮性（2026-12-18 补）的回归测试。四条缺陷的共同后果是「一页卡死整轮」
        或「改版被静默吞掉」：网络中断没有上限（实测连试 38 次）、HTTPError 被当网络错误、
        structure_changed 与 no_data 混成一个词、断点 resume 不带 got。
+       [8] 是 12-19 补的续抓 reached_total：already_got 不参与比较会多打一页并被记成 no_data。
        本文件用桩把每条路径钉死——不依赖真实网络，也不碰生产库。
 [PROTOCOL]: 更新本头后同步检查 topic2_market/CLAUDE.md
 """
@@ -332,6 +333,39 @@ checkpoint.STATE_FILE.write_text(json.dumps({
 ck_old = checkpoint.RunCheckpoint.load_or_new(day)
 check("旧格式 int 页码 → start_page 仍是 2", ck_old.start_page(key) == 2)
 check("旧格式没有 resume_meta → 返回空 dict", ck_old.resume_meta(key) == {})
+
+# ---------------------------------------------------------------
+print("\n[8] 续抓的 reached_total：already_got 要算进去（12-18 青苹果的教训）")
+print("=" * 60)
+
+reset_checkpoint()
+ck = checkpoint.RunCheckpoint.load_or_new(day)
+ck.append_rows(make_rows("甲", 15))
+ck.mark_resume(key, 2, meta={"got": 15, "declared": 17, "pages": 1})
+
+pages_seen: list[int] = []
+
+
+def fake_pages(cat_id, breed_id, prov_id, page):
+    pages_seen.append(page)
+    if page == 2:
+        return make_rows("甲", 2, tag="尾"), 17, False
+    return [], 17, False            # 第 3 页不该被请求：15+2 已经收满 17
+
+
+fetcher.fetch_page = fake_pages
+time.sleep = lambda s: None
+try:
+    res = main.run_once(combos=COMBOS2[:1], max_pages=5, budget=9, cooldown=0)
+finally:
+    fetcher.fetch_page = _orig_fetch_page
+    time.sleep = _orig_sleep
+
+rec = res["combos"][0]
+check("续抓只请求断点那一页（不多打 p3）", pages_seen == [2], f"实际 {pages_seen}")
+check("already_got(15) + 2 = 17 → reached_total（不再是 no_data）",
+      rec["stop_reason"] == "reached_total", f"实际 {rec['stop_reason']}")
+check("pages 只到 2", rec["pages"] == 2, f"实际 {rec['pages']}")
 
 print("\n" + "=" * 60)
 print(f"===== {PASS} 通过 / {FAIL} 失败 =====")

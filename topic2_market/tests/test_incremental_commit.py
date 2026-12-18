@@ -103,7 +103,7 @@ seen: list[str] = []
 
 
 def fake_crawl(cat_name, cat_id, breed, breed_id, prov, prov_id,
-               max_pages=5, start_page=1):
+               max_pages=5, start_page=1, already_got=0):
     seen.append(breed)
     if breed == "C号":
         raise CrashDuringFetch("模拟断电")
@@ -137,7 +137,7 @@ seen.clear()
 
 
 def fake_crawl2(cat_name, cat_id, breed, breed_id, prov, prov_id,
-                max_pages=5, start_page=1):
+                max_pages=5, start_page=1, already_got=0):
     seen.append(breed)
     return {"rows": make_rows(breed, 3), "declared_total": 3,
             "stop_reason": "reached_total", "pages": 1}

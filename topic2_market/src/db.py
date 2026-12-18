@@ -3,10 +3,12 @@
 [OUTPUT]: 导出 init_schema()、upsert_quotes(df, fetched_at) 返回写入行数、
           insert_quote_history(df, fetched_at) 返回追加行数、count_rows()、
           query_stats(engine) 提供分析用聚合（含按采集日×品类的价格走势、无阈值 coverage 覆盖数，
-          以及同品种跨省的 by_breed_prov 与品种级分箱所需的 all_prices）
+          同品种跨省的 by_breed_prov、按 CAT_PROV_MIN_N 取样的 by_cat_prov，
+          以及品种级分箱所需的 all_prices）
 [POS]: topic2_market 的存储层。market_quote 存"当前值"（唯一键幂等覆盖），
        market_quote_history 存"每次采集的报价"（主键含 fetched_date，只追加）。
        要回答"这周苹果涨了吗"，必须读历史表——快照表回答不了。
+       upsert_quotes 的 ON CONFLICT DO UPDATE 覆盖全部业务列（含 province_filter）。
        加列走 _MIGRATIONS 表逐条 ALTER，不重建表、不改既有主键（旧库直接可用）
 [PROTOCOL]: 更新本头后同步检查 topic2_market/CLAUDE.md
 """
@@ -125,6 +127,7 @@ def upsert_quotes(df: pd.DataFrame, fetched_at: str) -> int:
             price_unit=excluded.price_unit, prov_short=excluded.prov_short,
             city=excluded.city, county=excluded.county,
             page=excluded.page, breed_filter=excluded.breed_filter,
+            province_filter=excluded.province_filter,
             fetched_at=excluded.fetched_at
     """)
     records = df.to_dict("records")
@@ -219,6 +222,7 @@ def query_stats() -> dict[str, pd.DataFrame]:
     # 省份/品种的样本下限在 config 里（2026-12-17 样本量扩大后从 3 提到 5，
     # 挡掉"3 条报价就能上均价榜"的噪声省/品种）。城市保持 2：城市比省更碎。
     prov_floor, prod_floor = config.PROV_MIN_N, config.PRODUCT_MIN_N
+    cat_prov_floor = config.CAT_PROV_MIN_N
     with eng.connect() as conn:
         # 省份聚合必须带品类（2026-12-17 升级）。
         # 库里同时有两个品类后，只按 prov_short 分组会把土豆的 1 元/公斤
@@ -339,13 +343,16 @@ def query_stats() -> dict[str, pd.DataFrame]:
         # 全靠 analyze 层 pivot 后的 dropna 兜底。数据本身不合规，
         # 任何直接读 by_cat_prov 的消费者（报告、导出、二次分析）都会拿到错的行。
         # 单边省份画不出对比——那只是一根柱子，不是价差。
-        by_cat_prov = pd.read_sql(text("""
+        # 每省每品类的下限用 config.CAT_PROV_MIN_N（= PROV_MIN_N 的 5，2026-12-19 统一）：
+        # 旧值是硬编码 3，12-18 结果里广东土豆 3 条、新疆土豆 3 条因此进了跨品类表，
+        # 得出 10.8 倍 / 7.3 倍价差；同一批省在 by_prov 里被 5 条门槛挡掉——两张表口径打架。
+        by_cat_prov = pd.read_sql(text(f"""
             WITH s AS (
                 SELECT category AS 品类, prov_short AS 省份, COUNT(*) AS 条数,
                        ROUND(AVG(price_kg),2) AS 均价
                 FROM market_quote
                 WHERE prov_short IS NOT NULL AND prov_short<>'' AND price_kg IS NOT NULL
-                GROUP BY category, prov_short HAVING 条数>=3
+                GROUP BY category, prov_short HAVING 条数>={cat_prov_floor}
             )
             SELECT * FROM s
             WHERE 省份 IN (SELECT 省份 FROM s GROUP BY 省份 HAVING COUNT(DISTINCT 品类)>=2)
