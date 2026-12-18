@@ -4,7 +4,9 @@
           parse_price(text)、keep_columns()
 [POS]: topic2_market 的清洗层。把"元/斤"统一成"元/公斤"，从 place 拆出省/市/县三级，剔除非报价行。
        保留 breed_filter（筛选条件）与 product（列表项品种名）两列，两者不是同一个东西。
-       任何一步把行剔光都正常返回空表，不抛异常
+       任何一步把行剔光都正常返回空表，不抛异常。
+       唯独日期步剔光全部行时置 all_dates_bad=True（报警签名：平台改了日期格式），
+       由 main 打 error 日志、report.md 渲染告警块——不报警的话这轮会静默产出空库
 [PROTOCOL]: 更新本头后同步检查 topic2_market/CLAUDE.md
 """
 
@@ -60,10 +62,13 @@ def parse_price(text: str | None) -> tuple[float | None, str | None]:
     那么"5元/箱"会因为没有数字被算成「无价格」，报告里的「单位未知」永远为 0——
     两类本该分开统计的剔除原因被合并成一类，看报告的人就分不清
     "页面没写价" 与 "写了价但单位看不懂"。归一与剔除交给调用方。
+
+    负号必须捕获：'(-1.5元/斤)' 若跳过负号会解析成正数 1.5，落在价格阈值内
+    不被剔除——一条负值行情以正数身份进库（对抗性测试 2026-12-19 实测）。
     """
     if not text:
         return None, None
-    m = re.search(r"([\d.]+)\s*元\s*/\s*([^\s\d，,。；;、()（）]+)", text)
+    m = re.search(r"(-?[\d.]+)\s*元\s*/\s*([^\s\d，,。；;、()（）]+)", text)
     if not m:
         return None, None
     try:
@@ -108,7 +113,8 @@ def clean(rows: list[dict]) -> tuple[pd.DataFrame, dict]:
     report["drop_unknown_unit"] = int(bad_unit.sum())
     df = df[~bad_unit].copy()
 
-    # 3) 物理异常值
+    # 3) 物理异常值（负值也归越界：行情页偶发负号录入，×2 后 0.1~500 的
+    #    区间过滤挡不住它——「-1.5元/斤」解析成 1.5 就漏过去了）
     mask = (df["price_kg"] < config.PRICE_MIN) | (df["price_kg"] > config.PRICE_MAX)
     report["drop_out_of_range"] = int(mask.sum())
     df = df[~mask].copy()
@@ -126,6 +132,12 @@ def clean(rows: list[dict]) -> tuple[pd.DataFrame, dict]:
     # 取列会 KeyError。必须从零构造同构空表。
     if df.empty:
         report["clean"] = 0
+        # 签名：前面三步（价格/单位/越界）剔了 0 条，唯独日期步剔光——
+        # 平台改了日期格式才会这样（如「2026年12月18日」）。若不报警，
+        # 这轮采集会静默产出空库，报告显示"有效 0 条"而无人知道为什么。
+        # 其他剔除原因非零时是正常的数据质量剔除，不报警。
+        if report["drop_bad_date"] == report["raw"] and report["raw"] > 0:
+            report["all_dates_bad"] = True
         return pd.DataFrame(columns=keep_columns()), report
 
     places = df["place"].map(split_place)

@@ -396,6 +396,13 @@ def run_once(combos: list[dict] | None = None, max_pages: int | None = None,
                  report["clean"], report["drop_no_price"], report["drop_unknown_unit"],
                  report["drop_out_of_range"], report.get("drop_bad_date", 0),
                  report["converted"])
+        if report.get("all_dates_bad"):
+            # 平台改了日期格式才会这样：价格/单位/越界一步都没剔，唯独日期把全部行剔光。
+            # 不报警的话这轮会静默产出空库，报告显示"有效 0 条"而无人知道为什么。
+            log.error("      **全部行的日期都解析失败**（原始 %d 条，日期坏 %d）——"
+                      "疑似平台改了日期格式（如「2026年12月18日」），本轮产出为空，"
+                      "请人工核对页面格式后调整 clean.py 的日期解析",
+                      report["raw"], report.get("drop_bad_date", 0))
 
         log.info("[3/4] 入库")
         db.init_schema()

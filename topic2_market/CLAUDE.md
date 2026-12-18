@@ -25,7 +25,11 @@
   （tenacity 的 `retry_if_not_exception_type` 已排除它）；其余网络异常归 `network_error`。
   0 条时看 `declared_total`：有声明（0）是 `no_data`，无声明（None）是 `structure_changed`
   （页面改版或被拦截）。逐页明细走 `log.debug`，组合级结论由 `main` 记 `log.info`
-- `src/clean.py`: 清洗层。价格解析、斤→公斤换算、产地拆省市区、异常值剔除
+- `src/clean.py`: 清洗层。价格解析（**负号捕获**：`(-1.5元/斤)` 解析成 -1.5，
+  不再跳过负号当成正数 1.5 漏过阈值过滤）、斤→公斤换算、产地拆省市区、异常值剔除。
+  **日期步剔光全部行时置 `all_dates_bad=True`**（报警签名：价格/单位/越界一步没剔、
+  唯独日期全剔 = 平台改了日期格式），由 main 打 error 日志、`report.md` 渲染告警块——
+  否则这轮会静默产出空库，报告显示「有效 0 条」而无人知道为什么
 - `src/db.py`: 存储层。两张表：`market_quote`（最新快照，唯一键 `(category, trade_date, product, place)` 幂等覆盖，
   含 `breed_filter` 列；`upsert_quotes` 的 `ON CONFLICT DO UPDATE` 覆盖全部业务列，含 `province_filter`）、
   `market_quote_history`（每次采集的报价，主键含 `fetched_date`，只追加）。
@@ -115,6 +119,13 @@
   `interrupted=True`、断点保留且 resume 条目带 got/declared/pages；连续 structure_changed
   3 次退出；http_error 只跳该组合；重启后 resume 的 got 接回；旧 int 格式断点兼容；
   续抓传 `already_got` 后 `reached_total` 成立，不多打一页）
+- `tests/test_adversarial.py`: 对抗性测试，48 条断言（2026-12-19 补）。不找「功能对不对」，
+  专打「什么输入会让它错」：负号价格、直辖市产地拆不出县、**中文日期静默全剔
+  （修法：all_dates_bad 报警签名 + main error 日志 + report.md 告警块）**、
+  stop_reason 九种映射的边界输入、断点并发/损坏/截断、空输入退化、报告告警端到端渲染。
+  三处「看似漏洞实为设计」的口径也锁在这里：直辖市 county 落 detail（产地串
+  「北京市朝阳区」拆不出市，县落 detail 不硬凑）、声明总数已收满仍需再确认一页、
+  state.json 损坏连 rows.jsonl 一起 purge（行失去进度归属，宁可重来）
 - `tests/test_breed_dist.py`: 品种级区间分布表回归，14 条断言（矩阵表生成与结构、
   样本不足品种排除、混合报价行排除、空数据与缺列退化、报告图表清单含新表）
 - `output/`: 十一张 HTML 图（prov_bar/price_box/city_top/product_bar/dist_table/
