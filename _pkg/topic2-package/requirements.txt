@@ -1,0 +1,32 @@
+# crawler-course —— 三课题共用依赖（直接依赖，不含传递依赖）
+# 安装：uv pip install -r requirements.txt --python .venv/Scripts/python.exe
+# 版本下限取自实测通过的 .venv（Python 3.12.12）：
+#   uv pip freeze → requests 2.34.2 / beautifulsoup4 4.15.0 / pandas 3.1.2 /
+#   sqlalchemy 2.1.10 / pyecharts 2.1.0 / apscheduler 3.11.3 / tenacity 9.2.1 / playwright 1.66.0
+# 用 >= 而非 == ：课程作业不需要锁死补丁号，但要挡住旧版 API 差异。
+
+# ---- 采集层 ----
+requests>=2.31            # 课题一、二的 HTTP 客户端
+beautifulsoup4>=4.12      # 课题二 HTML 解析
+lxml>=5.0                 # 课题二 fetcher 显式指定 BeautifulSoup(html, "lxml")，缺了会报解析器不存在
+
+# ---- 清洗与分析层 ----
+pandas>=2.0               # 三课题的规整表与统计
+
+# ---- 存储层 ----
+SQLAlchemy>=2.0           # 三课题的 db.py；2.0 的 future=True 引擎语义
+PyMySQL>=1.1              # 可选：config.DSN 换成 mysql+pymysql:// 时需要（默认 SQLite 不用）
+
+# ---- 可视化层 ----
+pyecharts>=2.0            # 三课题的 analyze.py；离线化由 common/chart_export.py 补齐
+
+# ---- 调度层 ----
+APScheduler>=3.10         # topic1_weather/scheduler.py
+
+# ---- 网络重试 ----
+tenacity>=8.2             # topic1_weather/fetcher.py 的指数退避
+
+# ---- 浏览器自动化（课题三）----
+playwright>=1.40          # topic3_jd 通过 playwright-cli 子进程驱动真实 Chrome
+# 装完还需执行一次浏览器内核安装（只需一次）：
+#   .venv/Scripts/playwright.exe install chromium
