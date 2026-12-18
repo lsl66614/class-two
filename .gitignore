@@ -52,3 +52,6 @@ desktop.ini
 _deliver/*.pptx
 _deliver/*.docx
 _deliver/out/
+
+# ---- 本机定时任务配置（含盘符，不随交付包迁移）----
+.schedule_topic2.cmd
