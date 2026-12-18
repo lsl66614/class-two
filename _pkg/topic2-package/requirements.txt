@@ -1,32 +1,37 @@
-# crawler-course —— 三课题共用依赖（直接依赖，不含传递依赖）
-# 安装：uv pip install -r requirements.txt --python .venv/Scripts/python.exe
-# 版本下限取自实测通过的 .venv（Python 3.12.12）：
-#   uv pip freeze → requests 2.34.2 / beautifulsoup4 4.15.0 / pandas 3.1.2 /
-#   sqlalchemy 2.1.10 / pyecharts 2.1.0 / apscheduler 3.11.3 / tenacity 9.2.1 / playwright 1.66.0
-# 用 >= 而非 == ：课程作业不需要锁死补丁号，但要挡住旧版 API 差异。
+# 课题二（惠农网行情采集）可移植包 —— 依赖，**精确锁版本**
+#
+# 为什么用 == 而不是 >=：本包的全部代码与 219 条测试都在开发机
+# Python 3.12.12 + 下列精确版本上跑通。pandas 3.x 与 2.x 有 API 差异
+# （如 to_dict / groupby 行为变化），>= 下限会让别的机器装上行为不同的
+# 版本，对方 agent 排查半天也查不到根因。宁可加一行升级命令，不要猜。
+#
+# 安装：
+#   python -m venv .venv
+#   .venv/Scripts/python -m pip install -r requirements.txt     # Windows
+#   .venv/bin/python -m pip install -r requirements.txt        # Linux/macOS
+# 或 uv：uv venv --python 3.12 && uv pip install -r requirements.txt
+#
+# 实测版本（2026-12-19，开发机 .venv 导出）：
+#   requests==2.34.2 beautifulsoup4==4.15.0 lxml==6.2.1
+#   pandas==3.1.2 sqlalchemy==2.1.10 pyecharts==2.1.0
+#   apscheduler==3.11.3 tenacity==9.2.1
 
 # ---- 采集层 ----
-requests>=2.31            # 课题一、二的 HTTP 客户端
-beautifulsoup4>=4.12      # 课题二 HTML 解析
-lxml>=5.0                 # 课题二 fetcher 显式指定 BeautifulSoup(html, "lxml")，缺了会报解析器不存在
+requests==2.34.2
+beautifulsoup4==4.15.0
+lxml==6.2.1                 # fetcher 显式 BeautifulSoup(html, "lxml")，缺了解析器报错
 
 # ---- 清洗与分析层 ----
-pandas>=2.0               # 三课题的规整表与统计
+pandas==3.1.2
 
 # ---- 存储层 ----
-SQLAlchemy>=2.0           # 三课题的 db.py；2.0 的 future=True 引擎语义
-PyMySQL>=1.1              # 可选：config.DSN 换成 mysql+pymysql:// 时需要（默认 SQLite 不用）
+SQLAlchemy==2.1.10          # 默认 SQLite 零配置；换 MySQL 改 config.DSN 并加 PyMySQL==1.1.2
 
 # ---- 可视化层 ----
-pyecharts>=2.0            # 三课题的 analyze.py；离线化由 common/chart_export.py 补齐
+pyecharts==2.1.0            # 离线化由 common/chart_export.py 补齐（HTML 引用本地 echarts.min.js）
 
 # ---- 调度层 ----
-APScheduler>=3.10         # topic1_weather/scheduler.py
+APScheduler==3.11.3
 
 # ---- 网络重试 ----
-tenacity>=8.2             # topic1_weather/fetcher.py 的指数退避
-
-# ---- 浏览器自动化（课题三）----
-playwright>=1.40          # topic3_jd 通过 playwright-cli 子进程驱动真实 Chrome
-# 装完还需执行一次浏览器内核安装（只需一次）：
-#   .venv/Scripts/playwright.exe install chromium
+tenacity==9.2.1

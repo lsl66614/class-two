@@ -5,7 +5,7 @@
 ## 0. 这是什么
 
 采集惠农网行情大厅（<https://www.cnhnb.com/hangqing/>）的**苹果 + 土豆**两个品类的报价，
-清洗成「元/公斤」，入库后按品类/省份/城市/品种聚合，出 10 张离线可开的 HTML 图与一份报告。
+清洗成「元/公斤」，入库后按品类/省份/城市/品种聚合，出 11 张离线可开的 HTML 图与一份报告。
 官方要求落点：各省份同品种均价柱状图、同品种跨省价差、按品种的价格区间分布。
 
 ## 1. 环境准备
@@ -54,7 +54,7 @@ expand_combos()          # 品类×品种×省份 展开（默认 632；每日�
   → db.upsert_quotes()  # 快照表 ON CONFLICT 幂等覆盖（含 province_filter）
   → db.insert_quote_history()  # 历史表只追加，主键含 fetched_date
   → db.query_stats()    # 十个聚合查询（全部带品类分组！）
-  → analyze.render_*()  # 10 张图，走 common/chart_export.render_offline 离线化
+  → analyze.render_*()  # 11 张图，走 common/chart_export.render_offline 离线化
   → report.py           # 读 result.json 写 report.md，数字不重算
 ```
 
@@ -100,7 +100,16 @@ common/scheduler_base.py         # 装配：cron/interval 二选一、misfire �
 - 需要浏览器时（复核页面结构、登录墙 A/B、截图证据）：**用你所在 agent 的内置浏览器**（Playwright/Puppeteer/CDP/ego 均可），打开行情页看 Network 确认无 JSON 端点、翻到第 6 页截登录墙
 - 抓包证据落 `data/.probe/`（或等价目录），只作复核，不参与运行
 
-## 9. 验证（205 条断言，改动后必须全跑）
+## 9. 验证（219 条断言，改动后必须全跑）
+
+**一键自检**（解压后第一条命令，四件事一次验完：依赖版本、219 条断言、
+组合展开、出图链路；全部不联网不碰生产数据）：
+
+```bash
+python verify.py
+```
+
+等价的手工命令（单个测试文件单独跑时）：
 
 ```bash
 cd topic2_market && ../.venv/Scripts/python.exe tests/test_clean.py          # 58
@@ -110,6 +119,7 @@ cd topic2_market && ../.venv/Scripts/python.exe tests/test_clean.py          # 5
 ../.venv/Scripts/python.exe tests/test_breed_prov.py                        # 23
 ../.venv/Scripts/python.exe tests/test_price_trend.py                       # 18
 ../.venv/Scripts/python.exe tests/test_fetcher_resilience.py                # 37
+../.venv/Scripts/python.exe tests/test_breed_dist.py                         # 14
 ```
 
 测试全部用临时库（`config.DSN` 指向 tempfile），不碰生产数据。改清洗规则、聚合口径、历史表写入后必须重跑对应测试。
@@ -132,3 +142,28 @@ python scheduler.py --once        # 立即跑一次（真联网）
 - `result.json` 的 `offline_ready=false` 就是白屏事故，`main` 会打警告
 - 报告每个数字能指回 result.json 字段，缺字段留空不编造
 - 原始数据落 `data/`，图表与 result.json 落 `output/`
+
+## 12. 排障（症状 → 处置，按发生率排）
+
+| 症状 | 处置 |
+| --- | --- |
+| **大面积 503** | 出口 IP 配额耗尽。停手，等 600 秒再发第一个请求（冷却 150s 不够，实测 600s 才完全恢复）。别重试——重试会延长封禁窗口。确认 `REQUEST_BUDGET=9` 没被改大 |
+| **单个组合 503 后整轮停** | 正常设计：命中配额整轮停下冷却续抓，不是故障。看日志「命中配额限制，冷却 600s 后从 X 第 N 页续抓」即正确行为 |
+| **第 6 页 0 条 + 弹窗可见** | 登录墙（未登录口径的展示上限），不是抓取失败。该组合按 5 页收尾，`stop_reason=login_wall`。要更多页需带 Cookie 的登录态，采集器默认不带 |
+| **全部组合 0 条且 `declared=None`** | `structure_changed`：页面改版或被换成了验证页。连续 3 个组合触发会自动退出本轮保断点。用内置浏览器打开行情页复核 `li.market-list-item` 结构是否还在 |
+| **404 / 302 到 /404/** | 品类或品种 ID 失效（曾把「秦脆」的 ID 101034 误当品类 ID 用）。重抓筛选控件的 `<a href>` 拿真实 ID，别凭印象填 |
+| **页面有数据但解析 0 条** | 先查是不是登录墙误判：正常页也带 `m-dialog` 只是 `display:none`，判定要「0 条 + 弹窗可见 + 文案命中」三条同时成立 |
+| **断点 `state.json` 损坏** | 当全新断点处理（不崩），已抓行若 `rows.jsonl` 完好会保留；损坏时从断点重跑该组合，配额代价可控。原子写（`.tmp` + `os.replace`）之后不该再出现 |
+| **`result.json` 里 `stale=true`** | 库内 `fetched_at` 超过 30 小时没新采集——调度停了或一直撞 503。不是数据坏了，是没采到 |
+| **走势图空串** | 历史表采集日 < 2 天。正常状态不是错误；每天定时采一次，攒够 2 天自动出图 |
+| **测试挂了** | 先核对依赖精确版本（见 requirements.txt 的 == 段）；其次看失败断言对应的测试文件 docstring，它记录了那条规则的来龙去脉 |
+| **`charts` 里某张图空串** | 该图数据不足被跳过（如单品类时跨品类图、样本 < 下限的榜单）。查 `result.json` 对应字段是否为空，不是 bug |
+
+## 13. 验收清单（交付前逐项打勾）
+
+- [ ] `verify.py` 全过（219 条断言 + 组合展开 + 出图链路）
+- [ ] `main.py --offline` 后 `result.json` 的 `offline_ready=true`，11 张 HTML 双击可开
+- [ ] `report.md` 每个数字能指回 result.json 字段
+- [ ] 报告中「同品种跨省对比」与 `breed_prov_bar.html` 数字一致
+- [ ] 定时任务已落地（cron/systemd/schtasks 任选），日志里能看到下次触发时间
+- [ ] 采集日志里 `stop_reason` 分布合理（no_data 是平台确认无行情，不是失败）

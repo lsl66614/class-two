@@ -48,6 +48,9 @@
   `render_breed_prov_bar()` 另按「覆盖省份最多的品种」挑一个画（一套 y 轴只画一个品种，
   两个品种量级差会把矮的压扁），表格则由报告层列全。`price_bins_by_breed()` 按品种切箱，
   只留样本≥`PRODUCT_MIN_N` 的品种，键名「品类/品种」。
+  `render_breed_dist_table()` 把品种级切箱画成矩阵表（行=品种、列=区间、单元格=条数，
+  深蓝=该品种该档占比≥40%）——官方「统计不同品种的价格区间分布」的完整落点，
+  与 `dist_table.html`（按品类分块）互补。
   四张图的标题由选中的品类动态生成，不硬编码「苹果」：样本最多的品类换成土豆时标题仍正确
 - `src/logger.py`: 日志适配层。`setup(component)` 同时输出终端与 `logs/market.log`
   （按天切分，保留 30 天）。handler 装配在 `common/log_setup.py`
@@ -112,8 +115,11 @@
   `interrupted=True`、断点保留且 resume 条目带 got/declared/pages；连续 structure_changed
   3 次退出；http_error 只跳该组合；重启后 resume 的 got 接回；旧 int 格式断点兼容；
   续抓传 `already_got` 后 `reached_total` 成立，不多打一页）
-- `output/`: 十张 HTML 图（prov_bar/price_box/city_top/product_bar/dist_table/dist_pie/
-  category_bar/cat_prov_bar/`breed_prov_bar` + `price_trend.html`，后者单日降级为空串）
+- `tests/test_breed_dist.py`: 品种级区间分布表回归，14 条断言（矩阵表生成与结构、
+  样本不足品种排除、混合报价行排除、空数据与缺列退化、报告图表清单含新表）
+- `output/`: 十一张 HTML 图（prov_bar/price_box/city_top/product_bar/dist_table/
+  `breed_dist_table`（品种级区间矩阵）/dist_pie/price_trend/category_bar/cat_prov_bar/
+  `breed_prov_bar`，price_trend 单日降级为空串）
   + `report.md` + `result.json` + `assets/echarts.min.js`
 
 ## 断点续抓：40 分钟的任务不能"全丢重来"

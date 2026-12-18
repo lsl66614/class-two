@@ -1,8 +1,9 @@
 """
 [INPUT]: 依赖 pyecharts 的 Bar/Boxplot/Pie/Line；依赖 pandas 聚合结果；依赖 common/chart_export 做离线化
 [OUTPUT]: 导出 render_prov_bar / render_price_box / render_city_top / render_product_bar /
-          render_dist_table / render_dist_pie / render_price_trend / render_category_bar /
-          render_cat_prov_bar / render_breed_prov_bar 与 price_bins / price_bins_by_category /
+          render_dist_table / render_breed_dist_table（品种级区间矩阵表）/ render_dist_pie /
+          render_price_trend / render_category_bar / render_cat_prov_bar /
+          render_breed_prov_bar 与 price_bins / price_bins_by_category /
           price_bins_by_breed，均写 HTML 到 output/
 [POS]: topic2_market 的可视化层。只读聚合表，不碰网络与数据库；
        走势图读历史表并按品类分开画线（混算均价会被品类结构带偏），
@@ -366,6 +367,91 @@ def render_dist_table(all_prices) -> str:
     # 返回绝对路径，与 _write() 的其余图表保持一致（它们都走 render_offline）。
     # 折成相对路径是写 result.json 那一刻的事，由 main 统一做——
     # 在这里折会让「进程内读文件」和「写进交付 JSON」两件事混在一起。
+    return str(path)
+
+
+def render_breed_dist_table(all_prices) -> str:
+    """品种级价格区间分布表（矩阵）：行=品种，列=价格区间，单元格=条数。
+
+    方案原文要求「统计不同品种的价格区间分布」。按品类切箱只回答
+    「苹果贵还是土豆便宜」；品种级切箱才能回答「红富士的价位压在哪一档、
+    秦脆又压在哪一档」——这正是这张表的落点。
+
+    为什么用矩阵而不是 29 张小表：品种多时一张表比 N 张紧凑得多，
+    同一行横读就是「这个品种的主流价位」，同一列竖读是「这一档都有谁」。
+    单元格深色表示该品种在该档的条数占比高（≥40%），浅色表示少量。
+    只保留样本数达标的品种（config.PRODUCT_MIN_N），一条报价的"分布"是假的。
+    product = category 的行不是品种（混合报价），跳过。
+    """
+    groups = price_bins_by_breed(all_prices)
+    if not groups:
+        return ""
+
+    labels = [r["区间"] for r in groups[next(iter(groups))]]
+    sections = []
+    for cat in sorted({k.split("/")[0] for k in groups}):
+        rows = [(k, v) for k, v in groups.items() if k.startswith(cat + "/")]
+        if not rows:
+            continue
+        # 组内排序：主流档占比降序，让"谁最集中"一眼可见
+        def _peak(items):
+            bins = items[1]
+            peak = max(bins, key=lambda r: r["条数"])
+            return -(peak["条数"] / max(1, sum(r["条数"] for r in bins)))
+        rows.sort(key=_peak)
+
+        head = "".join(f"<th>{lbl.replace(' 元/公斤', '')}</th>" for lbl in labels)
+        body_rows = []
+        for key, bins in rows:
+            total = sum(r["条数"] for r in bins)
+            tds = []
+            for r in bins:
+                pct = r["条数"] / total * 100 if total else 0.0
+                cls = " class='hot'" if pct >= 40 else (" class='warm'" if pct >= 15 else "")
+                tds.append(f"<td{cls}>{r['条数']}</td>")
+            body_rows.append(
+                f"<tr><th class='breed'>{key.split('/', 1)[1]}"
+                f"<span class='n'>{total} 条</span></th>{''.join(tds)}</tr>")
+        sections.append(f"""
+<h2>{cat}</h2>
+<table class="matrix">
+  <thead><tr><th class="breed">品种 \\ 区间</th>{head}</tr></thead>
+  <tbody>
+{chr(10).join(body_rows)}
+  </tbody>
+</table>""")
+
+    if not sections:
+        return ""
+
+    html = f"""<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<title>品种级价格区间分布表</title>
+<style>
+  body {{ font-family: system-ui, -apple-system, "PingFang SC", sans-serif;
+         margin: 28px; color: #1f2329; background: #fff; }}
+  h1 {{ font-size: 20px; margin: 0 0 6px; }}
+  h2 {{ font-size: 16px; margin: 26px 0 4px; }}
+  .sub {{ color: #646a73; font-size: 13px; margin-bottom: 10px; }}
+  table.matrix {{ border-collapse: collapse; font-size: 13px; }}
+  table.matrix th, table.matrix td {{ border: 1px solid #dee0e3; padding: 6px 10px;
+         text-align: center; font-variant-numeric: tabular-nums; }}
+  table.matrix thead th {{ background: #f5f6f7; font-weight: 600; white-space: nowrap; }}
+  table.matrix tbody th.breed {{ text-align: left; font-weight: 600; white-space: nowrap; }}
+  table.matrix tbody th.breed .n {{ font-weight: 400; color: #646a73; font-size: 11px;
+         margin-left: 6px; }}
+  table.matrix td.hot {{ background: #d3e3fd; font-weight: 600; }}
+  table.matrix td.warm {{ background: #eef3fe; }}
+  .note {{ margin-top: 14px; font-size: 12px; color: #646a73; }}
+</style></head><body>
+<h1>品种级价格区间分布表</h1>
+<div class="sub">行=品种，列=价格区间（元/公斤），单元格=条数；深蓝=该品种该档占比≥40%，浅蓝≥15%</div>
+{"".join(sections)}
+<div class="note">分箱规则与品类级分布表（dist_table.html）相同，数字可互相对照。
+只列样本≥{config.PRODUCT_MIN_N} 条的品种；品种行内按主流档占比降序。</div>
+</body></html>"""
+    path = config.OUTPUT_DIR / "breed_dist_table.html"
+    path.write_text(html, encoding="utf-8")
     return str(path)
 
 
