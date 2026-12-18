@@ -4,7 +4,9 @@
           可作脚本运行，支持 --dry-run / --offline / --provinces / --breeds / --pages / --budget / --cooldown；
           result.json 含 by_breed_prov（同品种跨省）与 price_bins_by_breed（品种级分箱）
 [POS]: topic2_market 的编排入口。「品种 × 省份」组合在此展开，按请求预算分轮次采集；
-       被预算或 503 打断的组合记断点续抓，不从头重来。各层保持无状态；
+       被预算或 503 打断的组合记断点续抓，不从头重来。连续 network_error 达
+       NETWORK_MAX_RETRIES 或连续 structure_changed 达 STRUCTURE_MAX_STREAK 即 interrupted
+       退出、断点保留；网络重试不 bump_round；http_error 只跳该组合。各层保持无状态；
        本层是唯一装配日志的地方，各层只取 logging.getLogger(__name__)
 [PROTOCOL]: 更新本头后同步检查 topic2_market/CLAUDE.md
 """
@@ -179,6 +181,8 @@ def run_once(combos: list[dict] | None = None, max_pages: int | None = None,
     combo_report: list[dict] = []
     prev_summary = None       # 离线重放时用来继承采集轮次
     round_no = 1
+    interrupted = False       # 本轮提前退出（连续网络中断/页面结构异常）——断点保留
+    interrupt_reason = ""
     ck = None                 # 断点；只有联网路径才建
 
     if offline:
@@ -244,6 +248,8 @@ def run_once(combos: list[dict] | None = None, max_pages: int | None = None,
 
         fetcher.reset_budget(budget)
         i = 0
+        net_fail_streak = 0     # 连续网络中断次数（成功响应一次就清零）
+        structure_streak = 0    # 连续 structure_changed 次数
         while i < len(combos):
             c = combos[i]
             key = checkpoint.combo_key(c)
@@ -251,7 +257,8 @@ def run_once(combos: list[dict] | None = None, max_pages: int | None = None,
             # 已完成的组合直接跳过，不花一个配额
             if ck.is_done(key):
                 prev = ck.done[key]
-                if not any(r["breed"] == prev.get("breed") and r["prov"] == prev.get("prov")
+                if not any(r["category"] == prev.get("category")
+                           and r["breed"] == prev.get("breed") and r["prov"] == prev.get("prov")
                            for r in combo_report):
                     combo_report.append(dict(prev))
                 i += 1
@@ -269,13 +276,31 @@ def run_once(combos: list[dict] | None = None, max_pages: int | None = None,
                      i + 1, len(combos), c["breed"], c["prov"],
                      c["category"], c["breed_id"], c["prov_id"],
                      f" 从 p{start} 续" if start > 1 else "")
+
+            prev = next((r for r in combo_report
+                         if r["category"] == c["category"]
+                         and r["breed"] == c["breed"] and r["prov"] == c["prov"]), None)
+            if prev is None and start > 1:
+                # 进程重启后的续抓：combo_report 只从 ck.done 重建，半截组合不在里面。
+                # resume 条目带着被打断前累计的 got/declared/pages，用它把记录接上；
+                # 否则这个组合的 got 只算重启之后的那部分，跟 declared 对不上。
+                meta = ck.resume_meta(key)
+                if meta:
+                    prev = {"category": c["category"], "breed": c["breed"], "prov": c["prov"],
+                            "got": int(meta.get("got", 0)),
+                            "declared": meta.get("declared"),
+                            "pages": int(meta.get("pages", start - 1)),
+                            "stop_reason": "resumed"}
+                    combo_report.append(prev)
+
             res = fetcher.crawl(c["category"], config.CATEGORIES[c["category"]],
                                 c["breed"], c["breed_id"],
                                 c["prov"], c["prov_id"],
                                 max_pages=max_pages, start_page=start)
 
-            prev = next((r for r in combo_report
-                         if r["breed"] == c["breed"] and r["prov"] == c["prov"]), None)
+            if res["stop_reason"] != "network_error":
+                net_fail_streak = 0
+
             if prev is not None:
                 # 续抓：把这一轮的产出并进同一条组合记录，报告里仍是一个组合
                 prev["got"] += len(res["rows"])
@@ -309,15 +334,32 @@ def run_once(combos: list[dict] | None = None, max_pages: int | None = None,
                 log.warning("      增量入库失败（%s: %s），行仍在断点里，稍后整轮入库兜底",
                             type(e).__name__, e)
 
-            if res["stop_reason"] in ("rate_limited", "network_error"):
+            if res["stop_reason"] in ("rate_limited", "budget_exhausted", "network_error"):
                 # 配额/网络打断：记下断点，先冷却再续抓。
                 # 不冷却就 continue 会立刻撞下一个 503——实测这样连撞三次，
                 # 每次都让封禁窗口重新计时，越重试越久。
-                ck.mark_resume(key, max(1, res["pages"] + 1))
+                # 断点里带上该组合已累计的 got/declared/pages：进程重启后
+                # combo_report 要靠它把半截组合的记录接回来（见上面的 resume_meta）。
+                ck.mark_resume(key, max(1, res["pages"] + 1),
+                               meta={"got": prev["got"], "declared": prev["declared"],
+                                     "pages": prev["pages"]})
                 if res["stop_reason"] == "network_error":
-                    # 网络抖动不是配额封禁，短冷却即可；但预算同样被消耗了，照常重置
-                    wait = min(120, cooldown)
-                    log.info("  --- 网络中断，%ds 后从 %s 第 %d 页续抓 ---",
+                    # 连续网络中断要封顶：旧实现没有上限，实测同一页连试 38 次、
+                    # 耗了 83 分钟，最后靠外层超时才停。失败会按 120→240→480→600 退避。
+                    net_fail_streak += 1
+                    if net_fail_streak >= config.NETWORK_MAX_RETRIES:
+                        log.error("  --- 连续 %d 次网络中断，退出本轮采集（断点保留，下次续抓）",
+                                  net_fail_streak)
+                        interrupted, interrupt_reason = True, "network_error"
+                        break
+                    wait = min(config.NETWORK_RETRY_WAIT * 2 ** (net_fail_streak - 1),
+                               config.NETWORK_RETRY_WAIT_MAX)
+                    log.info("  --- 网络中断（第 %d/%d 次），%ds 后从 %s 第 %d 页续抓 ---",
+                             net_fail_streak, config.NETWORK_MAX_RETRIES, wait,
+                             c["breed"], ck.start_page(key))
+                elif res["stop_reason"] == "budget_exhausted":
+                    wait = cooldown
+                    log.info("  --- 本轮预算用尽，冷却 %ds 后从 %s 第 %d 页续抓 ---",
                              wait, c["breed"], ck.start_page(key))
                 else:
                     wait = cooldown
@@ -325,8 +367,22 @@ def run_once(combos: list[dict] | None = None, max_pages: int | None = None,
                              wait, c["breed"], ck.start_page(key))
                 time.sleep(wait)
                 fetcher.reset_budget(budget)
-                round_no = ck.bump_round()
+                if res["stop_reason"] != "network_error":
+                    # 只有配额轮次才算「轮」：网络重试不是一轮，不该把 rounds 撑大
+                    round_no = ck.bump_round()
                 continue
+
+            if res["stop_reason"] == "structure_changed":
+                # 连续几个组合都是「0 条且无声明总数」基本可以断定改版或被拦截，
+                # 别把剩下几十个组合的配额都喂进去。断点保留。
+                structure_streak += 1
+                if structure_streak >= config.STRUCTURE_MAX_STREAK:
+                    log.error("  --- 连续 %d 个组合页面结构异常，疑似改版或拦截页，"
+                              "退出本轮采集（断点保留）", structure_streak)
+                    interrupted, interrupt_reason = True, "structure_changed"
+                    break
+            else:
+                structure_streak = 0
             ck.mark_done(key, prev)
             i += 1
 
@@ -346,9 +402,14 @@ def run_once(combos: list[dict] | None = None, max_pages: int | None = None,
                  h, fetched_at[:10])
         # 数据已入库，断点使命结束。不清的话下次启动会跳过这些组合、直接空跑。
         # 放在入库之后而非采集之后：入库失败时断点还在，可以重试而不必重抓。
-        if ck is not None:
+        # 提前退出（连续网络中断 / 结构异常）时不能清：那是下次续抓的唯一依据。
+        if ck is not None and not interrupted:
             ck.purge()
             log.info("      断点已清除（本轮采集完整入库）")
+        elif ck is not None:
+            log.warning("      本轮提前退出（%s），断点保留：已完成 %d 个组合、"
+                        "已落盘 %d 行；下次启动从断点续抓",
+                        interrupt_reason, len(ck.done), len(ck.rows))
 
     log.info("[4/4] 聚合与出图")
     stats = db.query_stats()
@@ -369,8 +430,9 @@ def run_once(combos: list[dict] | None = None, max_pages: int | None = None,
     for k, v in charts.items():
         log.info("      %s: %s", k, v or "（数据不足，跳过）")
     if not charts["price_trend"]:
-        log.info("      走势图跳过：历史表只有 %d 个采集日，需至少 2 天才画得出趋势",
-                 len(stats["price_trend"]))
+        n_days = (int(stats["price_trend"]["采集日"].nunique())
+                  if not stats["price_trend"].empty else 0)
+        log.info("      走势图跳过：历史表只有 %d 个采集日，需至少 2 天才画得出趋势", n_days)
 
     # 离线化是否真的成功，必须写进 result.json：图表断网白屏是交付事故
     off_status = chart_export.offline_status(config.OUTPUT_DIR)
@@ -385,12 +447,19 @@ def run_once(combos: list[dict] | None = None, max_pages: int | None = None,
         "combos_login_wall": sum(1 for c in combo_report if c["stop_reason"] == "login_wall"),
         "combos_no_data": sum(1 for c in combo_report if c["stop_reason"] == "no_data"),
         "combos_rate_limited": sum(1 for c in combo_report if c["stop_reason"] == "rate_limited"),
+        # 2026-12-18 加：这三类以前会被吞进别的桶里，报告上看不出来
+        "combos_http_error": sum(1 for c in combo_report
+                                 if c["stop_reason"] == "http_error"),
+        "combos_structure_changed": sum(1 for c in combo_report
+                                        if c["stop_reason"] == "structure_changed"),
+        "interrupted": interrupted,
         "rounds": round_no,
     }
     if offline and prev_summary:
         # 轮次是"这次采集花了几轮"，离线重放没采过，只能用继承来的值。
         # 不继承的话会报 rounds=1，读的人会以为一轮就抓完了。
         summary["rounds"] = prev_summary.get("rounds", round_no)
+        summary["interrupted"] = prev_summary.get("interrupted", False)
     result = {
         "generated_at": fetched_at,
         "clean_report": report,

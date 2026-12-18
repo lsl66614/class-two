@@ -2,7 +2,7 @@
 [INPUT]: 依赖 config.DSN；依赖 sqlalchemy
 [OUTPUT]: 导出 init_schema()、upsert_quotes(df, fetched_at) 返回写入行数、
           insert_quote_history(df, fetched_at) 返回追加行数、count_rows()、
-          query_stats(engine) 提供分析用聚合（含按采集日的价格走势、无阈值 coverage 覆盖数，
+          query_stats(engine) 提供分析用聚合（含按采集日×品类的价格走势、无阈值 coverage 覆盖数，
           以及同品种跨省的 by_breed_prov 与品种级分箱所需的 all_prices）
 [POS]: topic2_market 的存储层。market_quote 存"当前值"（唯一键幂等覆盖），
        market_quote_history 存"每次采集的报价"（主键含 fetched_date，只追加）。
@@ -352,16 +352,18 @@ def query_stats() -> dict[str, pd.DataFrame]:
             ORDER BY 省份, 品类
         """), conn)
 
-        # 价格走势：按采集日聚合。只算有省份归属的行——产地拆不出省的报价
+        # 价格走势：按采集日 × 品类聚合。只算有省份归属的行——产地拆不出省的报价
         # 连"哪里的价格"都说不清，混进均值只会让曲线失真。
-        # 只有 1 个采集日时返回 1 行，走势图画不出趋势，调用方据此降级。
+        # 必须按品类分组：混算全库均价会被品类结构带偏（实测土豆样本占比 41%→26%
+        # 让混均价从 4.24 涨到 5.14，拆开是苹果 6.37→6.59、土豆 1.18→1.03）。
+        # 只有 1 个采集日时每组各 1 行，走势图画不出趋势，调用方据此降级。
         price_trend = pd.read_sql(text("""
-            SELECT fetched_date AS 采集日, COUNT(*) AS 条数,
+            SELECT fetched_date AS 采集日, category AS 品类, COUNT(*) AS 条数,
                    ROUND(AVG(price_kg),2) AS 均价,
                    ROUND(MIN(price_kg),2) AS 最低, ROUND(MAX(price_kg),2) AS 最高
             FROM market_quote_history
             WHERE prov_short IS NOT NULL AND prov_short<>'' AND price_kg IS NOT NULL
-            GROUP BY fetched_date ORDER BY fetched_date
+            GROUP BY fetched_date, category ORDER BY fetched_date, category
         """), conn)
     return {"by_prov": by_prov, "by_product": by_product,
             "all_prices": all_prices, "by_city": by_city,

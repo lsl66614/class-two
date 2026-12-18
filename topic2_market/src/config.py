@@ -1,7 +1,8 @@
 """
 [INPUT]: 依赖 pathlib 定位项目根
 [OUTPUT]: 导出路径常量、品类映射 CATEGORIES、品种映射 BREEDS、省份映射 PROVINCES、
-          DSN、请求头、限速参数、登录墙判定阈值
+          DSN、请求头、限速参数、登录墙判定阈值、网络重试上限（NETWORK_MAX_RETRIES /
+          NETWORK_RETRY_WAIT / NETWORK_RETRY_WAIT_MAX）与页面结构异常阈值 STRUCTURE_MAX_STREAK
 [POS]: topic2_market/src 的配置中枢。品种/省份/品类 ID 全部来自实测（2026-12-17 从
        /hangqing/cdlist-2001636-0-0-0-0-1/ 的筛选控件 <a href> 逐条解析），改动前必须重抓页面核对
 [PROTOCOL]: 更新本头后同步检查 topic2_market/CLAUDE.md
@@ -106,6 +107,18 @@ PAGE_INTERVAL_SEC = 10.0
 # raise_for_status 触发 tenacity 再重试 3 次，每次又撞 503，把封禁拖得更长。
 RATE_LIMIT_BACKOFF = 600
 
+# 网络中断（连接重置/超时，不是配额）的连续重试上限与退避。
+# 2026-12-18 实测：18:34→19:57 对同一页连试 38 次（每次 120s，没有上限），
+# 直到外层 2 小时超时才停；round 计数也被这 38 次从 4 推到 41。
+# 连续失败达到上限就退出本轮采集（断点保留，下次续抓）；等待 120→240→480→600 封顶。
+NETWORK_MAX_RETRIES = 5
+NETWORK_RETRY_WAIT = 120
+NETWORK_RETRY_WAIT_MAX = 600
+
+# 连续多少个组合「0 条且无声明总数（structure_changed）」就认定页面改版/被拦截，
+# 退出本轮（断点保留）。单个可能是偶发空页，3 个已基本排除偶然。
+STRUCTURE_MAX_STREAK = 3
+
 # 单次运行内的请求预算。配额约 9~10 个/窗口，留一个余量给探测失败，
 # 超过就停下等冷却，不要一头撞上去。
 REQUEST_BUDGET = 9
@@ -113,6 +126,8 @@ REQUEST_BUDGET = 9
 # 未登录可见页数上限。实测第 6 页起 li.market-list-item 数量为 0，且登录弹窗从
 # display:none 变为可见。这是**登录墙**，不是平台没有更多数据——每个「品种 × 省份」
 # 组合各自有独立的 5 页额度，扩大样本靠展开组合，不是靠翻第 6 页。
+# 2026-12-18 实测：带登录态（ego 浏览器）第 6 页起可正常翻到末页（红富士/全国 9 页全可见）。
+# 采集器不带 Cookie，MAX_PAGES=5 仍按未登录口径。
 MAX_PAGES = 5
 
 # 登录墙判定：页面含 .m-dialog 且该节点 style 里**没有** display:none，
@@ -142,6 +157,11 @@ SCHEDULE_MODE = "cron"              # "cron" | "interval"
 SCHEDULE_CRON_HOURS = (10,)         # 每天 10:00
 SCHEDULE_CRON_MINUTE = 0
 SCHEDULE_INTERVAL_HOURS = 24        # SCHEDULE_MODE="interval" 时生效
+
+# 每日定时采集的省份口径：只跑「全国」（苹果 31 + 土豆 48 = 79 组合，约 1.5~2 小时）。
+# 默认全量 632 组合要 12~14 小时，跨天会与次日任务撞车；多出来的样本
+# 对图表结论没有增益（库里 768 行时 10 张图已全部出满）。
+DAILY_PROVINCES = ("全国",)
 
 # 错过触发点后仍允许补跑多久（秒）。这个值必须**大于单轮采集耗时**，
 # 否则补跑还没跑完就被判成"又错过一次"，白跑。

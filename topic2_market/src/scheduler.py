@@ -1,12 +1,14 @@
 """
 [INPUT]: 依赖 common/scheduler_base 的 build_scheduler/run_forever/quiet_apscheduler/stamp；
-         依赖 main.run_once；依赖 logger.setup；依赖 config 的调度常量
+         依赖 main.run_once 与 main.expand_combos；依赖 logger.setup；
+         依赖 config 的调度常量与 DAILY_PROVINCES
 [OUTPUT]: 导出 build_scheduler(blocking) 与 run_forever()，提供每日定时采集
 [POS]: topic2_market 的调度层，**薄适配层**。触发方式、misfire 宽限、
        启动时打印下次触发时间的机制全部在 common/scheduler_base 里，
        本文件只决定「作业体是什么、作业叫什么、日志组件叫什么」。
        与 main 单向依赖（main 不知道调度的存在），保证 run_once 既能被定时器调，
-       也能被 CLI 手工调一次。一轮采集要分多轮、跨几十分钟冷却，因此默认每天只跑一次
+       也能被 CLI 手工调一次。每日口径取 config.DAILY_PROVINCES（「全国」）
+       而非全量 632 组合——全量要 12~14 小时，会跨天并与次日任务撞车
 [PROTOCOL]: 更新本头后同步检查 topic2_market/CLAUDE.md
 """
 
@@ -28,13 +30,17 @@ scheduler_base.quiet_apscheduler()
 def run_once_job() -> None:
     """定时任务体。异常必须自己吞掉——抛出会让调度器停掉整个作业。
 
+    每日口径取 config.DAILY_PROVINCES（「全国」，苹果 31 + 土豆 48 = 79 组合，
+    约 1.5~2 小时）。全量 632 组合要 12~14 小时，会跨天并与次日任务撞车；
+    样本量对图表结论没有增益。
     惠农网的 503 是累计配额封禁，某一轮打不满是常态，下一轮还要继续跑。
     用 exception 而非 warning：带堆栈，排查时才知道挂在哪一层。
     """
     stamp = scheduler_base.stamp()
-    log.info("定时采集开始")
+    log.info("定时采集开始（省份口径：%s）", ",".join(config.DAILY_PROVINCES))
     try:
-        res = main_mod.run_once()
+        combos = main_mod.expand_combos(provinces=list(config.DAILY_PROVINCES))
+        res = main_mod.run_once(combos)
         log.info("[%s] 完成，清洗后 %s 条，库里累计 %s 行",
                  stamp, res["clean_report"]["clean"], res["db_total_rows"])
     except Exception as exc:                                   # noqa: BLE001

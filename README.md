@@ -30,7 +30,7 @@ cd topic1_weather/src && ../../.venv/Scripts/python.exe main.py --offline && ../
 cd ../../topic2_market/src && ../../.venv/Scripts/python.exe main.py --offline && ../../.venv/Scripts/python.exe report.py
 cd ../../topic3_jd/src && ../../.venv/Scripts/python.exe main.py --offline
 
-# 3) 跑测试（503 条断言，纯 assert，不需要 pytest）
+# 3) 跑测试（618 条断言，纯 assert，不需要 pytest）
 cd ../.. && .venv/Scripts/python.exe topic1_weather/tests/test_advice.py
 ```
 
@@ -80,7 +80,7 @@ cd topic3_jd/src && ../../.venv/Scripts/python.exe scheduler.py
 
 ## 测试
 
-十三个测试文件都是纯断言计数器，不依赖 pytest，直接跑：
+十八个测试文件都是纯断言计数器，不依赖 pytest，直接跑：
 
 ```bash
 .venv/Scripts/python.exe topic1_weather/tests/test_advice.py   # 37 条
@@ -92,13 +92,18 @@ cd topic3_jd/src && ../../.venv/Scripts/python.exe scheduler.py
 .venv/Scripts/python.exe topic1_weather/tests/test_offline.py  # 23 条
 .venv/Scripts/python.exe topic1_weather/tests/test_report.py   # 38 条
 .venv/Scripts/python.exe topic2_market/tests/test_clean.py      # 54 条
-.venv/Scripts/python.exe topic2_market/tests/test_checkpoint.py # 25 条
+.venv/Scripts/python.exe topic2_market/tests/test_checkpoint.py # 43 条
+.venv/Scripts/python.exe topic2_market/tests/test_incremental_commit.py # 8 条
+.venv/Scripts/python.exe topic2_market/tests/test_stale.py      # 14 条
+.venv/Scripts/python.exe topic2_market/tests/test_breed_prov.py # 23 条
+.venv/Scripts/python.exe topic2_market/tests/test_price_trend.py # 18 条
+.venv/Scripts/python.exe topic2_market/tests/test_fetcher_resilience.py # 34 条
 .venv/Scripts/python.exe topic3_jd/tests/test_clean.py          # 131 条
 .venv/Scripts/python.exe topic3_jd/tests/test_health.py         # 25 条
 .venv/Scripts/python.exe common/tests/test_scheduler_base.py    # 37 条
 ```
 
-合计 503 条断言。业务测试都在 `tempfile.mkdtemp()` 里建临时库，不碰 `data/` 下的真实数据；
+合计 618 条断言。业务测试都在 `tempfile.mkdtemp()` 里建临时库，不碰 `data/` 下的真实数据；
 调度测试在内存里装配 `BackgroundScheduler`，不启动、不联网。
 
 ## 产出在哪
@@ -107,7 +112,7 @@ cd topic3_jd/src && ../../.venv/Scripts/python.exe scheduler.py
 topic1_weather/output/    temp_trend.html / weather_pie.html / advice_bar.html / forecast_drift.html / result.json
 topic1_weather/data/      weather.db（SQLite）
 topic1_weather/logs/      weather.log（按天切分，保留 30 天）
-topic2_market/output/     prov_bar.html / price_box.html / city_top.html / product_bar.html / dist_table.html / dist_pie.html / category_bar.html / cat_prov_bar.html / price_trend.html / report.md / result.json
+topic2_market/output/     prov_bar.html / price_box.html / city_top.html / product_bar.html / dist_table.html / dist_pie.html / category_bar.html / cat_prov_bar.html / breed_prov_bar.html / price_trend.html / report.md / result.json
 topic2_market/logs/       market.log
 topic3_jd/output/         price_comment_scatter.html / brand_bar.html / ram_pie.html / value_top.html / model_bar.html / series_spread.html / keyword_bar.html / price_trend.html / price_change.html / result.json
 topic3_jd/logs/           jd.log

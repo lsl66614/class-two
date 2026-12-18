@@ -32,6 +32,10 @@ __pycache__/
 topic3_jd/data/*.jsonl
 topic2_market/data/*.jsonl
 
+# 课题二的断点目录（data/.checkpoint/）是运行中途的落盘，跑完会 purge；
+# 上面的 *.jsonl 通配只匹配 data/ 直下一层，盖不住这个子目录。
+topic2_market/data/.checkpoint/
+
 # 数据库与原始数据的带时间戳备份
 # 两种命名都要覆盖：raw.backup-<ts>.jsonl（点在前面）与 market.db.bak-<ts>（手工改名时常见）
 *.backup-*.jsonl

@@ -78,6 +78,10 @@ def clean(rows: list[dict]) -> tuple[pd.DataFrame, dict]:
 
     df = pd.DataFrame(rows)
     if df.empty:
+        # 空表也要交出同构的 report：main 直接读 report["clean"]，
+        # 少了这个键，「一条都没采到」的轮次会在写日志时抛 KeyError。
+        report["drop_bad_date"] = 0
+        report["clean"] = 0
         return df, report
 
     # 1) 价格解析

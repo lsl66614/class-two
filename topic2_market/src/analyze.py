@@ -5,7 +5,8 @@
           render_cat_prov_bar / render_breed_prov_bar 与 price_bins / price_bins_by_category /
           price_bins_by_breed，均写 HTML 到 output/
 [POS]: topic2_market 的可视化层。只读聚合表，不碰网络与数据库；
-       走势图读历史表，只有 1 个采集日时降级返回空串
+       走势图读历史表并按品类分开画线（混算均价会被品类结构带偏），
+       只有 1 个采集日时降级返回空串
 [PROTOCOL]: 更新本头后同步检查 topic2_market/CLAUDE.md
 """
 
@@ -396,35 +397,42 @@ def render_dist_pie(all_prices) -> str:
 
 
 def render_price_trend(price_trend) -> str:
-    """按采集日的报价均价走势。
+    """按采集日的报价均价走势，**按品类分开画线**。
 
+    混算全库均价会被品类结构带偏：实测 12-17→12-18 土豆样本占比 41%→26%，
+    混均价 4.24→5.14 看着涨 21%，按品类拆开是苹果 6.37→6.59、土豆 1.18→1.03。
     只有 1 个采集日时返回空串：一个点画不出趋势，画出来只是一根孤立的值，
     反而让人误以为"价格稳定"。调用方据此在 result.json 里写明原因。
-    历史表是 2026-12-17 才加的，此前采集的数据不在里面，因此首次跑必然是单点。
+    旧 result.json 的 price_trend 行没有「品类」列时，退回单条「均价」线，不崩。
     """
-    if price_trend is None or price_trend.empty or len(price_trend) < 2:
+    if price_trend is None or price_trend.empty:
         return ""
-    dates = price_trend["采集日"].tolist()
-    line = (
-        Line(init_opts=opts.InitOpts(width="1000px", height="420px"))
-        .add_xaxis(dates)
-        .add_yaxis("均价", price_trend["均价"].tolist(), is_smooth=True,
-                   markpoint_opts=opts.MarkPointOpts(
-                       data=[opts.MarkPointItem(type_="max", name="最高"),
-                             opts.MarkPointItem(type_="min", name="最低")]))
-        .add_yaxis("最低价", price_trend["最低"].tolist(), is_smooth=True,
-                   label_opts=opts.LabelOpts(is_show=False))
-        .add_yaxis("最高价", price_trend["最高"].tolist(), is_smooth=True,
-                   label_opts=opts.LabelOpts(is_show=False))
-        .set_global_opts(
-            title_opts=opts.TitleOpts(
-                title="采集日均价走势",
-                subtitle=f"单位元/公斤；仅统计能拆出省份的报价；共 {len(price_trend)} 个采集日"),
-            yaxis_opts=opts.AxisOpts(name="元/公斤",
-                                     splitline_opts=opts.SplitLineOpts(is_show=True)),
-            xaxis_opts=opts.AxisOpts(name="采集日"),
-            tooltip_opts=opts.TooltipOpts(trigger="axis"))
-    )
+    dates = sorted(price_trend["采集日"].dropna().unique().tolist())
+    if len(dates) < 2:
+        return ""
+    has_cat = "品类" in price_trend.columns
+    cats = (sorted(price_trend["品类"].dropna().unique().tolist())
+            if has_cat else ["均价"])
+    line = Line(init_opts=opts.InitOpts(width="1000px", height="440px"))
+    line.add_xaxis(dates)
+    for cat in cats:
+        sub = price_trend[price_trend["品类"] == cat] if has_cat else price_trend
+        by_date = dict(zip(sub["采集日"], sub["均价"]))
+        line.add_yaxis(
+            str(cat), [by_date.get(d) for d in dates],
+            is_smooth=True, is_symbol_show=True, symbol_size=7,
+            label_opts=opts.LabelOpts(is_show=False),
+        )
+    line.set_global_opts(
+        title_opts=opts.TitleOpts(
+            title="采集日均价走势（按品类）" if has_cat else "采集日均价走势",
+            subtitle=(f"单位元/公斤；仅统计能拆出省份的报价；共 {len(dates)} 个采集日；"
+                      "混算均价会被品类结构带偏，按品类分开画线")),
+        yaxis_opts=opts.AxisOpts(name="元/公斤",
+                                 splitline_opts=opts.SplitLineOpts(is_show=True)),
+        xaxis_opts=opts.AxisOpts(name="采集日"),
+        legend_opts=opts.LegendOpts(pos_top="10%"),
+        tooltip_opts=opts.TooltipOpts(trigger="axis"))
     return _write(line, "price_trend.html")
 
 

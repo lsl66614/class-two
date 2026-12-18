@@ -63,7 +63,11 @@ def render_report(result_path: Path | None = None, out_path: Path | None = None)
     w(f"- 终止分布：有数据 {cs.get('combos_with_data', 0)}、"
       f"平台确认无行情 {cs.get('combos_no_data', 0)}、"
       f"配额打断 {cs.get('combos_rate_limited', 0)}、"
+      f"HTTP 错误 {cs.get('combos_http_error', 0)}、"
+      f"页面结构异常 {cs.get('combos_structure_changed', 0)}、"
       f"登录墙 {cs.get('combos_login_wall', 0)}")
+    if cs.get("interrupted"):
+        w("- **本轮提前退出**（连续网络中断或页面结构异常），断点已保留，下次启动接着采。")
     w(f"- 分 **{cs.get('rounds', 0)} 轮**完成（每轮 {config.REQUEST_BUDGET} 个请求，"
       f"轮间冷却 {config.RATE_LIMIT_BACKOFF} 秒）")
     w(f"- 本次入库：原始 {cr.get('raw', 0)} 条 → 有效 {cr.get('clean', 0)} 条，"
@@ -265,16 +269,35 @@ def render_report(result_path: Path | None = None, out_path: Path | None = None)
     w("## 七、价格走势")
     w("")
     trend = d.get("price_trend", [])
-    if len(trend) >= 2:
-        w(f"历史表覆盖 **{len(trend)}** 个采集日：")
+    dates = sorted({r.get("采集日", r.get("fetched_date")) for r in trend
+                    if r.get("采集日", r.get("fetched_date"))})
+    if len(dates) >= 2:
+        w(f"历史表覆盖 **{len(dates)}** 个采集日，按品类分开列出"
+          "（混算均价会被品类结构带偏，拆开看才知道哪个品类真涨了）：")
         w("")
-        w("| 采集日 | 条数 | 均价 |")
-        w("| --- | --- | --- |")
+        w("| 采集日 | 品类 | 条数 | 均价（元/公斤） |")
+        w("| --- | --- | --- | --- |")
         for r in trend:
-            w(f"| {r.get('采集日', r.get('fetched_date'))} | "
+            w(f"| {r.get('采集日', r.get('fetched_date'))} | {r.get('品类', '—')} | "
               f"{r.get('条数', '')} | {r.get('均价', '')} |")
+        by_cat = {}
+        for r in trend:
+            by_cat.setdefault(r.get("品类", "—"), {})[
+                r.get("采集日", r.get("fetched_date"))] = r.get("均价")
+        moves = []
+        for cat in sorted(by_cat):
+            pts = by_cat[cat]
+            ds = sorted(d for d in pts if pts[d] is not None)
+            if len(ds) >= 2 and pts[ds[0]]:
+                a, b = pts[ds[0]], pts[ds[-1]]
+                pct = (b - a) / a * 100
+                sign = "+" if b > a else ""
+                moves.append(f"{cat} {a}→{b}（{sign}{pct:.1f}%）")
+        if moves:
+            w("")
+            w("从首日到末日的均价变化：" + "；".join(moves) + "。")
     else:
-        w(f"历史表目前只有 **{len(trend)}** 个采集日，趋势线至少需 2 天才画得出，"
+        w(f"历史表目前只有 **{len(dates)}** 个采集日，趋势线至少需 2 天才画得出，"
           "因此 `price_trend.html` 本次跳过。")
         w("")
         w("`market_quote_history` 表已就位且按采集日追加，"
@@ -312,7 +335,7 @@ def render_report(result_path: Path | None = None, out_path: Path | None = None)
         "product_bar": "各品种均价（样本最多的品类）",
         "dist_table": "价格区间分布表（按品类分块）",
         "dist_pie": "价格区间分布饼图（按品类分块）",
-        "price_trend": "采集日均价走势（读历史表，单日降级）",
+        "price_trend": "按品类分开的采集日均价走势（读历史表，单日降级）",
         "category_bar": "品类均价对比",
         "cat_prov_bar": "品类 × 省份对比（只含两品类都有样本的省份）",
         "breed_prov_bar": "同品种跨省均价对比（品种固定，覆盖省份最多的品种）",

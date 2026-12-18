@@ -1,6 +1,8 @@
 """
 [INPUT]: 依赖 config.DATA_DIR 定位断点目录；依赖 json / pathlib 做读写
-[OUTPUT]: 导出 RunCheckpoint 类与 combo_key()，提供「已完成的组合 + 已抓到的行」落盘与恢复
+[OUTPUT]: 导出 RunCheckpoint 类与 combo_key()，提供「已完成的组合 + 已抓到的行」落盘与恢复；
+          resume 条目为 {"page": 起始页, ...meta}（mark_resume 可带 got/declared/pages，
+          resume_meta 读回），兼容旧版纯 int 的 resume 值
 [POS]: topic2_market 的断点层。一轮采集跨 47-70 分钟、中途必然被 503 打断，
        而 main.run_once 的 all_rows 是局部变量、只在采集全部结束后才入库——
        进程一退出，已抓到的几百条全丢，重启从第 1 个组合重来。
@@ -51,8 +53,9 @@ class RunCheckpoint:
         self.day = day
         # key → {category, breed, prov, got, declared, pages, stop_reason}
         self.done: dict[str, dict] = done or {}
-        # key → 下次应从第几页开始（只对被打断、尚未完成的组合有效）
-        self.resume: dict[str, int] = resume or {}
+        # key → {"page": 下次从第几页开始, "got"/"declared"/"pages": 已累计进度}
+        # 只对被打断、尚未完成的组合有效。旧断点的值可能只是 int 页码（兼容）。
+        self.resume: dict[str, dict | int] = resume or {}
         self.round_no = round_no
         # rows 里**已提交入库**的前缀长度（增量入库游标）。
         # 用下标前缀而不是「已提交组合集合」：同一 (品种,省份) 组合被打断后
@@ -122,8 +125,19 @@ class RunCheckpoint:
         return key in self.done
 
     def start_page(self, key: str) -> int:
-        """该组合下次应从第几页开始。没有断点就从第 1 页。"""
-        return int(self.resume.get(key, 1))
+        """该组合下次应从第几页开始。没有断点就从第 1 页。
+
+        resume 的值是 {page, got, declared, pages}；兼容旧断点（只存页码的 int）。
+        """
+        r = self.resume.get(key, 1)
+        if isinstance(r, dict):
+            return int(r.get("page", 1))
+        return int(r)
+
+    def resume_meta(self, key: str) -> dict:
+        """该组合被打断前已累计的进度（got/declared/pages）。旧断点只存页码 → 返回 {}。"""
+        r = self.resume.get(key)
+        return dict(r) if isinstance(r, dict) else {}
 
     def mark_done(self, key: str, meta: dict) -> None:
         """标记组合完成，并清掉它的续抓断点。"""
@@ -131,9 +145,16 @@ class RunCheckpoint:
         self.resume.pop(key, None)
         self._save_state()
 
-    def mark_resume(self, key: str, page: int) -> None:
-        """记录被打断的组合应从哪页续抓。"""
-        self.resume[key] = max(1, int(page))
+    def mark_resume(self, key: str, page: int, meta: dict | None = None) -> None:
+        """记录被打断的组合应从哪页续抓，以及已累计的 got/declared/pages。
+
+        只存页码不够：进程重启后 combo_report 是从 ck.done 重建的，半截组合
+        不在里面——没有这些数字，续抓后这个组合的 got 只算重启后的部分。
+        """
+        entry = {"page": max(1, int(page))}
+        if meta:
+            entry.update(meta)
+        self.resume[key] = entry
         self._save_state()
 
     def bump_round(self) -> int:
