@@ -1,7 +1,8 @@
 """
 [INPUT]: 依赖 pathlib 与 shutil 操作文件；正则替换 HTML 里的 CDN 引用；依赖标准库 logging
 [OUTPUT]: 导出 render_offline(chart, out_dir, name)、ensure_local_echarts(out_dir)、
-          find_echarts_source()、offline_status(out_dir)
+          find_echarts_source()、offline_status(out_dir)、portable(path)。
+          前四个返回真实可用的绝对路径；portable() 专供写进 result.json 时折成相对项目根
 [POS]: 三个课题共用的图表输出层。pyecharts 只会写 HTML，离线化这一步是它不管的；
        同时负责把"能不能离线开"这个事实报给 main.py，写进 result.json。
        告警走 logging，由各课题的 logger 决定落到哪个文件
@@ -102,10 +103,32 @@ def offline_status(out_dir: Path) -> dict:
             cdn_htmls.append(p.name)
     return {
         "offline_ready": bool(local_ok and not cdn_htmls),
-        "echarts_local": dst.as_posix() if local_ok else None,
+        "echarts_local": portable(dst) if local_ok else None,
         "echarts_size": dst.stat().st_size if local_ok else 0,
         "cdn_dependent": cdn_htmls,
     }
+
+
+def portable(path) -> str:
+    """把绝对路径折成「相对项目根」的形式，**仅供写进 result.json 用**。
+
+    为什么必须折：result.json 会随交付包一起发出去。写绝对路径
+    （`D:\\crawler-course\\topic1_weather\\output\\temp_trend.html`）时，
+    接收方打开看到的是一个只存在于发送方机器上的路径，指向哪里全凭猜测。
+    折成 `topic1_weather/output/temp_trend.html` 后，在任何一台机器上
+    从项目根出发都能找到它。
+
+    **不要用它代替真实路径去做文件读写**：折出来的相对路径是相对项目根，
+    而进程的 cwd 是各课题的 src/，两者不同。读写文件一律用绝对路径，
+    只在落 JSON 的那一刻折。
+
+    折不了（文件不在项目根下，例如测试用的临时目录）就原样返回绝对路径——
+    那种情况下确实没有更短的真话可说。
+    """
+    try:
+        return Path(path).resolve().relative_to(_PROJECT_ROOT).as_posix()
+    except ValueError:
+        return str(path)
 
 
 def render_offline(chart, out_dir: Path, name: str) -> str:
@@ -114,6 +137,9 @@ def render_offline(chart, out_dir: Path, name: str) -> str:
     为什么必须做：课程汇报会在别的机器上演示，报告也要拷给别人。
     只要那台机器没网，pyecharts 默认的输出就是一张白纸——不是图坏了，
     是 echarts.js 没下载下来。本地化之后双击就能开。
+
+    返回**绝对路径**：调用方拿它读文件、取文件名，两件事都要它真实可用。
+    要写进 result.json 时由调用方过一道 `portable()`。
     """
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)

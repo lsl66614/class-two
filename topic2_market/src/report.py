@@ -119,17 +119,34 @@ def render_report(result_path: Path | None = None, out_path: Path | None = None)
         w(f"**地域差异**：最高 {hi['省份']} {hi['均价']} 元/公斤（{hi['条数']} 条），"
           f"最低 {lo['省份']} {lo['均价']} 元/公斤（{lo['条数']} 条），价差 **{ratio} 倍**。")
         w("")
+    # ---- 三之二、同品种跨省（剥离品种结构后的真地域差异）----
+    # 数字全部来自 result.json 的 by_breed_prov（db.query_stats 同口径落盘），
+    # 报告层不查库、不重算。旧 result.json 没有该字段时，本节整段跳过。
+    bp = d.get("by_breed_prov", [])
+    bp_groups: dict[tuple[str, str], list[dict]] = {}
+    for r in bp:
+        bp_groups.setdefault((r.get("品类", ""), r.get("品种", "")), []).append(r)
+    paired_breeds = {k: v for k, v in bp_groups.items() if len(v) >= 2}
     if prov:
-        w("**关于「西部贵、东部便宜」：本批数据不支持这个结论。**")
+        w("**省份榜混着两种差异**：产地的地域溢价，与**该省主产什么品种**。"
+          "下面用「同品种跨省份」把品种固定住，再看省间价差——这才是剥离品种结构后的地域差异。")
         w("")
-        w("省份榜的高低次序是真实的，但它混合了两种东西：产地的地域溢价，与"
-          "**该省主要产出什么品种**。要剥离品种影响，必须做「同品种跨省份」对比——"
-          "即同一个品种分别在多个省采集，再看省间价差。")
+    for (cat, breed), group in sorted(paired_breeds.items()):
+        group = sorted(group, key=lambda r: r["均价"], reverse=True)
+        w(f"### 同品种跨省对比：{cat} / {breed}（覆盖 {len(group)} 省）")
         w("")
-        w("本批采集**不是**这么做的：绝大多数行来自「全国」口径（筛选省=全国，"
-          "报价来自全国各地），只有少数省份有真正的分省采集。所以这里无法回答"
-          "「同是红富士，新疆比山东贵多少」。品种榜的高低次序（秦脆、奶油富士贵，"
-          "美八、鲁丽便宜）已经说明了这一点：省际价差有相当一部分是品种结构造成的。")
+        w(f"每省样本≥{config.PROV_MIN_N} 条；只列该品种有 ≥2 个省份采到报价的情况。")
+        w("")
+        w("| 省份 | 条数 | 均价（元/公斤） |")
+        w("| --- | --- | --- |")
+        for r in group:
+            w(f"| {r['省份']} | {r['条数']} | {r['均价']} |")
+        w("")
+        hi, lo = group[0], group[-1]
+        ratio = round(hi["均价"] / lo["均价"], 2) if lo["均价"] else None
+        w(f"**同品种地域差异**：最高 {hi['省份']} {hi['均价']} 元/公斤"
+          f"（{hi['条数']} 条），最低 {lo['省份']} {lo['均价']} 元/公斤（{lo['条数']} 条），"
+          f"价差 **{ratio} 倍**。品种固定不变，这段价差才是纯粹的产地差异。")
         w("")
 
     # ---- 三之二、同省份跨品类对比 ----
@@ -219,6 +236,31 @@ def render_report(result_path: Path | None = None, out_path: Path | None = None)
         w("（result.json 未含 price_bins 字段，用 `python main.py --offline` 重跑一次即可补上）")
         w("")
 
+    # 方案原文要求统计「不同品种」的价格区间分布。品类分箱只回答「苹果贵还是土豆贵」，
+    # 品种分箱才回答「同一品类里各品种的价位落在哪一档」。数字同样来自 result.json。
+    breed_bins = d.get("price_bins_by_breed") or {}
+    if breed_bins:
+        w("### 按品种划分的价格区间分布")
+        w("")
+        w(f"同一品类内各品种价位分布，样本≥{config.PRODUCT_MIN_N} 条才列入；"
+          "键名是「品类/品种」，品种名跨品类不通用。"
+          "下表每个品种取**条数最多的价位档**与**次多档**，占比以该品种自己的条数为分母：")
+        w("")
+        w("| 品种 | 样本数 | 主流价位档 | 次主流档 |")
+        w("| --- | --- | --- | --- |")
+        for breed_key, rows in breed_bins.items():
+            nz = [r for r in rows if r.get("条数")]
+            if not nz:
+                continue
+            total_n = sum(r["条数"] for r in nz)
+            ranked = sorted(nz, key=lambda r: r["条数"], reverse=True)
+            top_r = ranked[0]
+            top_s = (f"{ranked[1]['区间'].split()[0]} 元/公斤（{ranked[1]['占比']}%）"
+                     if len(ranked) > 1 else "—")
+            w(f"| {breed_key} | {total_n} | "
+              f"{top_r['区间']}（{top_r['占比']}%） | {top_s} |")
+        w("")
+
     # ---- 七、走势图 ----
     w("## 七、价格走势")
     w("")
@@ -242,6 +284,11 @@ def render_report(result_path: Path | None = None, out_path: Path | None = None)
     # ---- 八、方法 ----
     w("## 八、采集与清洗要点")
     w("")
+    w("- **请求方式**：实施方案的核心技术参考写的是「Requests 构造参数请求 JSON 接口」。"
+      "实测惠农网行情列表页是 Nuxt 服务端渲染（`<html data-n-head-ssr>`），"
+      "报价直接落在列表页 HTML 的 `li.market-list-item` 里，**没有独立的 JSON 端点**。"
+      "本课题用 `requests.get` 构造「品类/品种/省份/页码」URL 参数取页面，"
+      "BeautifulSoup 解析 DOM；筛选 href、503 配额、登录墙弹窗的抓包证据见 `.probe/`。")
     w(f"- **单位**：页面标「元/斤」，全部 ×{config.JIN_TO_KG} 换算为元/公斤")
     w(f"- **价格阈值**：{config.PRICE_MIN} ~ {config.PRICE_MAX} 元/公斤，越界剔除")
     w("- **产地拆分**：「云南昭通市」这类无分隔串，用 `config.PROVINCES` 做前缀匹配，不用正则猜")
@@ -268,6 +315,7 @@ def render_report(result_path: Path | None = None, out_path: Path | None = None)
         "price_trend": "采集日均价走势（读历史表，单日降级）",
         "category_bar": "品类均价对比",
         "cat_prov_bar": "品类 × 省份对比（只含两品类都有样本的省份）",
+        "breed_prov_bar": "同品种跨省均价对比（品种固定，覆盖省份最多的品种）",
     }
     for k, v in (d.get("charts") or {}).items():
         desc = chart_desc.get(k, k)
@@ -295,7 +343,11 @@ def _by_cat(rows: list[dict]):
 
 
 def _cmp(w, label: str, base, new) -> None:
-    if base is None:
+    if new is None:
+        # 旧 result.json 没有 coverage 等新字段时，留空而不编造——
+        # 报告的每个数字都要能指回 result.json，缺字段宁可空着，不能拿基线冒充当前值。
+        w(f"| {label} | {base if base is not None else '—'} | — | 无数据 |")
+    elif base is None:
         w(f"| {label} | — | {new} | 新增维度 |")
     elif new == base:
         w(f"| {label} | {base} | {new} | 持平 |")

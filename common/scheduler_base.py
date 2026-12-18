@@ -37,12 +37,14 @@ def _describe(config) -> str:
 
 
 def build_scheduler(config, job: Callable, name: str, log: logging.Logger,
-                    args: Sequence = (), blocking: bool = True):
+                    args: Sequence = (), blocking: bool = True,
+                    note: str = ""):
     """构造调度器。
 
     job     定时任务体。异常必须自己吞掉——抛出会让调度器停掉整个作业
     name    作业名前缀，实际 id 是 `{name}_daily` 或 `{name}_interval`
     args    传给 job 的位置参数（课题一要传站点号）
+    note    追加到「调度器已配置」那行日志末尾的补充信息（如「站点 57083」）
     blocking=True  → BlockingScheduler，run_forever 用（脚本常驻）
     blocking=False → BackgroundScheduler，测试或嵌到别的程序里用
 
@@ -73,7 +75,8 @@ def build_scheduler(config, job: Callable, name: str, log: logging.Logger,
             misfire_grace_time=config.MISFIRE_GRACE_SEC, coalesce=True,
         )
 
-    log.info("调度器已配置：%s", _describe(config))
+    log.info("调度器已配置：%s%s", _describe(config),
+             f"，{note}" if note else "")
     return sched
 
 
@@ -81,9 +84,10 @@ def _print_jobs(sched, log: logging.Logger) -> None:
     """打印作业与下次触发时间。
 
     只能经 EVENT_SCHEDULER_STARTED 监听器调用，不能直接调：
-    APScheduler 3.11 的 Job.next_run_time 在调度器启动前访问会抛 AttributeError
-    （用 hasattr 判断也会抛，因为它是 __slots__ 属性且此时尚未赋值）。
-    start() 又是阻塞的，所以「启动后、阻塞前」这个时机只能靠事件回调拿到。
+    APScheduler 3.11 的 `Job.next_run_time` 是 `__slots__` 属性，调度器启动前
+    这个槽还没被赋值，直接访问抛 `AttributeError`（实测 `hasattr()` 返回 False，
+    不抛——`hasattr` 内部吞掉了这个 AttributeError，所以它能安全用来判断）。
+    `start()` 又是阻塞的，所以「启动后、阻塞前」这个时机只能靠事件回调拿到。
 
     这一行是排查「昨晚该跑的那次到底跑了没有」时唯一能用的证据：
     启动日志只说「配了 7 点」，看不出下一次究竟何时。

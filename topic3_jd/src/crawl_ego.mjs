@@ -11,12 +11,17 @@
 // 实测：goto ?page=2 后 active 仍是 1；点击 _pagination_item_ 文本为 "2" 才换内容。
 // 关键点：点击后必须校验 active 页码，不生效就重试——滚动后立刻点击会命中正在回收的虚拟列表节点。
 //
-// 运行：ego-browser nodejs -e "await import('file:///D:/crawler-course/topic3_jd/src/crawl_ego.mjs')"
+// 运行：ego-browser nodejs -e "await import('file:///<项目根>/topic3_jd/src/crawl_ego.mjs')"
 // 前置：ego 浏览器已登录京东。抓完把 .jd-ego/raw-all.jsonl 拷成 topic3_jd/data/raw.jsonl，
 //       再跑 main.py --offline 入库。
 import fs from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 
-const OUT = "D:/crawler-course/.jd-ego";
+// 输出目录按**本脚本位置**推出来，不写死盘符：交付包换台机器、
+// 换个盘符、换个目录名都能直接用。src/ → topic3_jd/ → 项目根。
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const OUT = path.resolve(HERE, "..", "..", ".jd-ego");
 const KEYWORDS = ["笔记本电脑", "游戏本"];
 const PAGES = 3;
 

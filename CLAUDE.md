@@ -25,6 +25,11 @@ Python 3.12 + requests + BeautifulSoup4 + pandas + SQLAlchemy + pyecharts + APSc
   - `render_offline(chart, out_dir, name)` —— 渲染 pyecharts 图表后，把 HTML 里的 echarts CDN
     引用换成本地 `assets/echarts.min.js`，并从候选路径拷一份 1.1 MB 的 echarts 6.0.0 过去
   - `offline_status(out_dir)` —— 报告该课题 output 是否真的能离线打开，供 `main.py` 写进 `result.json`
+  - `portable(path)` —— 把绝对路径折成「相对项目根」形式，**仅供写进 `result.json` 用**。
+    交付包会发到别的机器上，`D:\crawler-course\...` 到那边指不到任何东西；
+    折成 `topic1_weather/output/temp_trend.html` 后从项目根出发就能找到。
+    **不要用它代替真实路径去读写文件**：折出来的是相对项目根，而进程 cwd 是各课题的 `src/`。
+    `render_offline` 与 `offline_status` 仍返回绝对路径，三个 `main.py` 在写盘那一刻才折
   - 候选路径顺序：**项目内优先**（`common/assets/` → `assets/` → 各课题 `output/assets/`），
     最后才退回开发机残留的 `D:\` 绝对路径。原先只有三个 `D:\` 路径，换机器全部失效，
     而失效是静默的——HTML 仍写 `assets/echarts.min.js`，打开却是白屏
@@ -51,7 +56,7 @@ Python 3.12 + requests + BeautifulSoup4 + pandas + SQLAlchemy + pyecharts + APSc
   抽出来的理由是三个文件原先除作业体外逐行相同（各约 60 行），改一处要同步三处，
   而漏改的那个不会报错，只会在某天少跑一次。触发时刻与宽限时长仍由各课题的 `config.py` 决定。
 
-  `common/tests/test_scheduler_base.py`（34 条断言）锁住三个课题的触发时刻、宽限时长、
+  `common/tests/test_scheduler_base.py`（37 条断言）锁住三个课题的触发时刻、宽限时长、
   作业 id 与位置参数透传——这三项按课题特性逐个定，写错不会报错。
 
 ## 图表必须离线可开（交付硬要求）
@@ -151,6 +156,12 @@ cd topic3_jd && ../.venv/Scripts/python.exe tests/test_health.py
   全部品种的混合值，既不是品种均价，又把其他品种的位次挤乱。聚合时 `WHERE product <> category`
 - **带品类维度的榜单不能直接 `head(N)`**：`by_city` 按品类分组后，`head(15)` 只会留下排在前面的
   品类（实测 15 行全是苹果）。多品类榜单一律按品类各取各的前 N，再拼接
+- **官方要的「同品种跨省均价」必须固定品种再比省**：`by_prov` 按品类分省仍混着品种，
+  一个省贵可能是主产秦脆，不是产地溢价。`by_breed_prov` 按 `(品类,品种,省)` 分组，
+  每省≥`PROV_MIN_N` 条、只留同品种跨≥2省的品种，才是剥离品种结构后的真地域差异。
+  报告「同品种跨省对比」与 `breed_prov_bar.html` 都读它。
+  实测红富士跨 9 省、价差 2.99 倍（四川 8.58 / 辽宁 2.87），黄心土豆跨 7 省 1.76 倍。
+  价格区间也要按品种切箱（`price_bins_by_breed`），品类切箱只回答「苹果贵还是土豆贵」
 
 ## 快照与历史（三课题统一范式）
 
@@ -218,13 +229,15 @@ cd topic3_jd && ../.venv/Scripts/python.exe tests/test_health.py
   报告与答辩里用到就必须声明
 - **测试**：三课题都有 `tests/test_*.py`，纯 assert 脚本、无 pytest 依赖，用临时库隔离不碰生产数据。
   课题一 231 条（规则 37 + 预警 43 + 漂移 40 + 存储 19 + 采集 12 + 种子 19 + 离线 23 + 报告 38），
-  课题二 79 条（清洗 54：清洗 + 历史表 + 多品类聚合 + 三处聚合修正；断点 25：跨日分区、组合键、
-  续抓页码、purge），
+  课题二 142 条（清洗 54：清洗 + 历史表 + 多品类聚合 + 三处聚合修正；断点 43：跨日分区、组合键、
+  续抓页码、purge + 增量入库游标 commit / 跨进程重启 / 异常游标不动；端到端增量入库 8；
+  陈旧检测 14；同品种跨省口径 23：by_breed_prov 跨省过滤、product=category 排除、
+  品种级分箱、报告数字指回 result.json），
   课题三 156 条（清洗 131：型号抽取 + 多型号剔除 + 中文型号白名单 + CPU 归一 +
   跨关键词归属 + 品牌渠道拆分 + 历史表当天作用域 + 跨日降价榜；健康状态 25：登录/风控拦截落盘、
   stale 判定区分「调度器死了」与「被登录态挡住」），
-  `common/` 34 条（调度装配 34：三课题触发时刻/宽限/作业 id 不串味、interval 模式、
-  位置参数透传、启动监听器与 `on_start` 回调）。**合计 500 条**。
+  `common/` 37 条（调度装配 37：三课题触发时刻/宽限/作业 id 不串味、interval 模式、
+  位置参数透传、启动监听器与 `on_start` 回调、`hasattr` 的真实行为）。**合计 566 条**。
   改清洗规则、聚合口径或历史表写入后必须重跑对应课题的测试
 
 ## 分层约定（三个课题一致）

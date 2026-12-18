@@ -41,9 +41,10 @@ def _job(station: str) -> None:
 
 
 def build_scheduler(station: str = config.STATION_ID, blocking: bool = True):
-    """构造调度器。站点号作为位置参数传给作业体。"""
+    """构造调度器。站点号作为位置参数传给作业体，也写进启动日志。"""
     return scheduler_base.build_scheduler(
         config, _job, "weather", log, args=[station], blocking=blocking,
+        note=f"站点 {station}",
     )
 
 

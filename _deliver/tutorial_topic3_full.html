@@ -679,7 +679,7 @@ health.record_ok(len(all_rows))          # 成功入库后清零</code></pre>
 
 <p><strong>目标</strong>：让课题三能定期自动采集，不用每次手动跑。为什么「每天一次」：商品价格是日粒度变化，抓得再勤也拿不到新行情，只会白耗风控容忍度。</p>
 
-<p>调度器与 <code>main.py</code> 单向依赖（<code>main</code> 不关心调度存在），保证 <code>run_once()</code> 既能被定时器调、也能被 CLI 手动调一次。配置（config.py:70）：</p>
+<p>调度器与 <code>main.py</code> 单向依赖（<code>main</code> 不关心调度存在），保证 <code>run_once()</code> 既能被定时器调、也能被 CLI 手动调一次。<strong>触发方式、misfire 宽限、启动打印下次触发时间都在 <code>common/scheduler_base.py</code></strong>，本课题的 <code>src/scheduler.py</code> 只是薄适配层，只写作业体 <code>run_once_job()</code>、作业名前缀 <code>jd</code> 与日志组件名。配置（config.py）：</p>
 
 <pre><code>SCHEDULE_MODE = "cron"              # "cron" | "interval"
 SCHEDULE_CRON_HOURS = (9,)          # 每天 09:00

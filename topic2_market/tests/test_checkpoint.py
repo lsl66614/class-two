@@ -160,6 +160,96 @@ ck2 = checkpoint.RunCheckpoint.load_or_new("2026-12-17")
 check("重启后轮次保持", ck2.round_no == 3,
       "轮次丢了会让 result.json 的采集口径少算")
 
+# ---------------------------------------------------------------
+print("\n[8] 增量入库游标 commit()")
+# ---------------------------------------------------------------
+fresh_day("2026-12-18")
+ck = checkpoint.RunCheckpoint.load_or_new("2026-12-18")
+committed: list[list[dict]] = []
+
+
+def ingest(batch):
+    committed.append(list(batch))
+    return len(batch)
+
+
+check("没有行时 commit 返回 0 且不调用 ingest", ck.commit(ingest) == 0 and not committed)
+
+ck.append_rows([{"r": 1}, {"r": 2}])
+check("commit 提交全部待提交行", ck.commit(ingest) == 2)
+check("游标推进到行尾", ck.flushed == 2 and not ck.pending_rows())
+check("再次 commit 不重复提交", ck.commit(ingest) == 0 and len(committed) == 1)
+
+ck.append_rows([{"r": 3}])
+check("新追加的行成为待提交尾巴", ck.pending_rows() == [{"r": 3}])
+ck.commit(ingest)
+check("第二批只提交增量、不重提旧行", committed[1] == [{"r": 3}])
+check("两批合计覆盖全部行且不重复",
+      [x["r"] for b in committed for x in b] == [1, 2, 3])
+
+# ---------------------------------------------------------------
+print("\n[9] commit 跨进程重启保持")
+# ---------------------------------------------------------------
+ck = checkpoint.RunCheckpoint.load_or_new("2026-12-18")
+check("重启后游标已恢复", ck.flushed == 3, f"实际 {ck.flushed}")
+check("重启后没有待提交行", not ck.pending_rows())
+ck.append_rows([{"r": 4}])
+ck2 = checkpoint.RunCheckpoint.load_or_new("2026-12-18")
+check("重启后仍能识别未提交的那一行", ck2.pending_rows() == [{"r": 4}],
+      "已落盘但没入库的行必须被下一进程补提交，否则增量入库等于没做")
+
+# ---------------------------------------------------------------
+print("\n[10] ingest 抛异常时游标不动")
+# ---------------------------------------------------------------
+fresh_day("2026-12-18")
+ck = checkpoint.RunCheckpoint.load_or_new("2026-12-18")
+ck.append_rows([{"r": 1}, {"r": 2}])
+
+
+def boom(batch):
+    raise RuntimeError("数据库被占住")
+
+
+try:
+    ck.commit(boom)
+except RuntimeError:
+    pass
+check("入库失败时游标原地不动", ck.flushed == 0)
+check("入库失败时行仍待提交", len(ck.pending_rows()) == 2)
+check("失败后游标未写进 state.json",
+      json.loads(checkpoint.STATE_FILE.read_text(encoding="utf-8"))["flushed"] == 0)
+ck.commit(ingest)
+check("下一次提交把上次失败的行一并带走",
+      [x["r"] for x in committed[-1]] == [1, 2],
+      "宁可重提（upsert 幂等）也不许漏行")
+
+# ---------------------------------------------------------------
+print("\n[11] 状态与行文件不同步时夹游标")
+# ---------------------------------------------------------------
+fresh_day("2026-12-18")
+checkpoint.CKPT_DIR.mkdir(parents=True, exist_ok=True)
+checkpoint.STATE_FILE.write_text(json.dumps({
+    "day": "2026-12-18", "round": 1, "done": {}, "resume": {}, "flushed": 99,
+}, ensure_ascii=False), encoding="utf-8")
+checkpoint.ROWS_FILE.write_text(
+    json.dumps({"r": 1}, ensure_ascii=False) + "\n", encoding="utf-8")
+ck = checkpoint.RunCheckpoint.load_or_new("2026-12-18")
+check("游标大于行数时被夹回合法区间", ck.flushed == 1, f"实际 {ck.flushed}")
+check("夹回后没有行被漏掉", len(ck.pending_rows()) == 0 and len(ck.rows) == 1)
+
+# ---------------------------------------------------------------
+print("\n[12] purge 同时清掉游标")
+# ---------------------------------------------------------------
+fresh_day("2026-12-18")
+ck = checkpoint.RunCheckpoint.load_or_new("2026-12-18")
+ck.append_rows([{"r": 1}, {"r": 2}])
+ck.commit(ingest)
+ck.purge()
+check("purge 后游标归零", ck.flushed == 0)
+ck = checkpoint.RunCheckpoint.load_or_new("2026-12-18")
+check("purge 后重启游标也是零", ck.flushed == 0,
+      "游标不清零会让下一轮从错误的偏移开始、漏提交整批行")
+
 print("\n" + "=" * 60)
 print(f"===== {PASS} 通过 / {FAIL} 失败 =====")
 print("=" * 60)

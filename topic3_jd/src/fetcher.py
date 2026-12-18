@@ -147,7 +147,7 @@ def open_search(kw: str, page: int = 1) -> None:
 def _cookie_map(out: str) -> dict[str, str]:
     """把 cookie-list 的输出解析成 {name: value}。
 
-    输出形如 `unick=qmb2817... (domain: .jd.com, path: /)`。
+    输出形如 `unick=jd_xxxxx (domain: .jd.com, path: /)`。
     value 里也可能含 '='，所以只按第一个 '=' 切分。
     """
     cookies: dict[str, str] = {}

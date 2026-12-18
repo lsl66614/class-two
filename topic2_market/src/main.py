@@ -1,7 +1,8 @@
 """
 [INPUT]: 依赖 fetcher/db/clean/analyze 四个同目录模块；依赖 logger 装配日志；依赖 common/chart_export 读离线化状态
 [OUTPUT]: 导出 expand_combos()、run_once(combos, max_pages, budget, cooldown, offline)；
-          可作脚本运行，支持 --dry-run / --offline / --provinces / --breeds / --pages / --budget / --cooldown
+          可作脚本运行，支持 --dry-run / --offline / --provinces / --breeds / --pages / --budget / --cooldown；
+          result.json 含 by_breed_prov（同品种跨省）与 price_bins_by_breed（品种级分箱）
 [POS]: topic2_market 的编排入口。「品种 × 省份」组合在此展开，按请求预算分轮次采集；
        被预算或 503 打断的组合记断点续抓，不从头重来。各层保持无状态；
        本层是唯一装配日志的地方，各层只取 logging.getLogger(__name__)
@@ -36,37 +37,63 @@ log = logger_mod.setup("market.main")
 STALE_HOURS = 30
 
 
-def _check_stale() -> dict:
-    """读上一次 result.json 的 generated_at，判断数据是否已陈旧。
+def _check_stale(offline: bool = False) -> dict:
+    """判断数据是否陈旧，基准是**最后一次真实采集**，不是 result.json 的生成时间。
 
-    必须在覆盖写之前调用——覆盖之后就只剩"刚刚生成"了，永远不陈旧。
-    首次运行没有旧文件，按"不陈旧"处理（无基线可比）。
+    2026-12-18 修正：原先读旧 result.json 的 `generated_at`，而 `--offline`
+    每次重放都会把它刷新成"刚才"。连着跑三次离线重放，调度停摆三天也报
+    "数据新鲜"——陈旧检测在唯一需要它的场景里失效。
+    库里的 `fetched_at` 只在真实写入时更新（与 `db.last_fetched_at` 的注释同一逻辑），
+    以它为基准，离线重放就洗不掉陈旧状态了。
+    表还不存在（首次运行）时退回 result.json 的 generated_at 作备用来源。
+
+    必须在本次写库之前调用——写完之后 MAX(fetched_at) 就是"刚刚"，永远不陈旧。
+    首次运行两者皆无，按"不陈旧"处理（无基线可比）。
     阈值 30 小时而不是 12：惠农网一次完整采集要分多轮、跨几十分钟，
     且行情本身是日粒度，12 小时会在两次正常采集之间误报。
     """
-    path = config.OUTPUT_DIR / "result.json"
-    if not path.exists():
-        return {"stale": False, "previous_generated_at": None,
-                "age_hours": None, "threshold_hours": STALE_HOURS,
-                "note": "首次运行，无历史结果可比"}
+    prev, source = None, None
     try:
-        prev = json.loads(path.read_text(encoding="utf-8")).get("generated_at")
-        prev_dt = datetime.strptime(prev, "%Y-%m-%d %H:%M:%S")
-    except (OSError, ValueError, TypeError, json.JSONDecodeError):
+        prev, source = db.last_fetched_at(), "库内 fetched_at"
+    except Exception:                                     # noqa: BLE001
+        # 表还不存在（首次运行，或库被清过）——退回 result.json，这不是错误路径
+        prev = None
+    if not prev:
+        path = config.OUTPUT_DIR / "result.json"
+        try:
+            prev = json.loads(path.read_text(encoding="utf-8")).get("generated_at")
+            source = "result.json generated_at（库表尚未建立）"
+        except (OSError, ValueError, TypeError, json.JSONDecodeError):
+            prev = None
+
+    if not prev:
         return {"stale": False, "previous_generated_at": None,
                 "age_hours": None, "threshold_hours": STALE_HOURS,
-                "note": "上次 result.json 无法解析，跳过陈旧判断"}
+                "basis": "无", "offline_replay": offline,
+                "note": "首次运行，无历史数据可比"}
+    try:
+        prev_dt = datetime.strptime(prev, "%Y-%m-%d %H:%M:%S")
+    except (ValueError, TypeError):
+        return {"stale": False, "previous_generated_at": prev,
+                "age_hours": None, "threshold_hours": STALE_HOURS,
+                "basis": source, "offline_replay": offline,
+                "note": "上次时间戳无法解析，跳过陈旧判断"}
 
     age = (datetime.now() - prev_dt).total_seconds() / 3600
     is_stale = age > STALE_HOURS
     if is_stale:
-        log.warning("数据陈旧：上次生成于 %s，距今 %.1f 小时（阈值 %s 小时）——检查调度器是否在跑",
-                    prev, age, STALE_HOURS)
+        log.warning("数据陈旧：最后一次真实采集于 %s，距今 %.1f 小时（阈值 %s 小时）"
+                    "——检查调度器是否在跑", prev, age, STALE_HOURS)
+    note = "数据陈旧，调度可能已停止" if is_stale else "数据新鲜"
+    if offline:
+        # 离线重放不产生新数据，这句话必须说明白，否则读者以为刚采过一轮
+        note += f"（本次为离线重放，未联网；数据来自 {prev}）"
     return {"stale": is_stale,
             "previous_generated_at": prev,
             "age_hours": round(age, 1),
             "threshold_hours": STALE_HOURS,
-            "note": "数据陈旧，调度可能已停止" if is_stale else "数据新鲜"}
+            "basis": source, "offline_replay": offline,
+            "note": note}
 
 # 默认采集的省份：全国口径 + 主产区（苹果、土豆的产区高度重叠，共用一份即可）。
 # 每增加一个省份就多「品种数」个组合，轮次随之增加，不要一次铺满全国 34 个。
@@ -146,8 +173,8 @@ def run_once(combos: list[dict] | None = None, max_pages: int | None = None,
     只改图、不改抓取逻辑时用它——不必为了一张图重新消耗配额。
     """
     fetched_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    # 必须在写 result.json 之前读旧值，否则永远读到"刚刚生成"
-    stale = _check_stale()
+    # 必须在本次写库/写 result.json 之前取值，否则基准会被自己刚写的值刷新
+    stale = _check_stale(offline=offline)
     all_rows: list[dict] = []
     combo_report: list[dict] = []
     prev_summary = None       # 离线重放时用来继承采集轮次
@@ -199,6 +226,21 @@ def run_once(combos: list[dict] | None = None, max_pages: int | None = None,
             log.info("      %s", ck.restored_summary())
             round_no = ck.round_no
         all_rows = ck.rows            # 续上已落盘的行，避免重复抓
+
+        # 边采边入库。原先整轮跑完才 upsert，一轮 40~70 分钟的窗口里
+        # 进程被杀 / 机器休眠，rows.jsonl 保住了行但库里没有，必须续跑到完才落库。
+        # 每个组合提交一次，把「已抓但没入库」的窗口缩到单组合。
+        # upsert 按唯一键幂等，重复提交不产生重复行，所以这里的容错原则是
+        # 「失败就继续采」——数据还在断点里，下一批提交会捎上，最后的整轮入库再兜一次。
+        db.init_schema()
+
+        def _ingest(rows: list[dict]) -> int:
+            df_b, _ = clean.clean(rows)
+            if df_b.empty:
+                return 0
+            db.upsert_quotes(df_b, fetched_at)
+            db.insert_quote_history(df_b, fetched_at)
+            return len(df_b)
 
         fetcher.reset_budget(budget)
         i = 0
@@ -255,6 +297,18 @@ def run_once(combos: list[dict] | None = None, max_pages: int | None = None,
                      len(res["rows"]), res["declared_total"],
                      res["stop_reason"], res["pages"])
 
+            # 每个组合提交一次入库。被打断的半截组合同样提交——那些行已经花掉配额了。
+            # 失败不中断采集：数据仍在 rows.jsonl 里，游标没推进，下一批提交会捎上，
+            # 收尾的整轮入库是最后一次兜底。为一时写库失败放弃后面几十个组合是本末倒置。
+            try:
+                n_flush = ck.commit(_ingest)
+                if n_flush:
+                    log.info("      增量入库 %d 条（累计已提交 %d/%d 行）",
+                             n_flush, ck.flushed, len(all_rows))
+            except Exception as e:            # noqa: BLE001 — 提交失败绝不能终止采集
+                log.warning("      增量入库失败（%s: %s），行仍在断点里，稍后整轮入库兜底",
+                            type(e).__name__, e)
+
             if res["stop_reason"] in ("rate_limited", "network_error"):
                 # 配额/网络打断：记下断点，先冷却再续抓。
                 # 不冷却就 continue 会立刻撞下一个 503——实测这样连撞三次，
@@ -309,6 +363,8 @@ def run_once(combos: list[dict] | None = None, max_pages: int | None = None,
         # 跨品类（2026-12-17 升级）：单品类时这两张自动返回空串
         "category_bar": analyze.render_category_bar(stats["by_category"]),
         "cat_prov_bar": analyze.render_cat_prov_bar(stats["by_cat_prov"]),
+        # 同品种跨省（2026-12-18）：剥离品种结构后的真地域差异
+        "breed_prov_bar": analyze.render_breed_prov_bar(stats["by_breed_prov"]),
     }
     for k, v in charts.items():
         log.info("      %s: %s", k, v or "（数据不足，跳过）")
@@ -348,10 +404,16 @@ def run_once(combos: list[dict] | None = None, max_pages: int | None = None,
         "by_product": stats["by_product"].to_dict("records"),
         "by_category": stats["by_category"].to_dict("records"),
         "by_cat_prov": stats["by_cat_prov"].to_dict("records"),
+        "by_breed_prov": stats["by_breed_prov"].to_dict("records"),
         "by_city_top": _top_city_per_category(stats["by_city"], 15),
         "price_bins": analyze.price_bins_by_category(stats["all_prices"]),
+        # 品种级分箱：方案要求统计「不同品种」的价格区间分布
+        "price_bins_by_breed": analyze.price_bins_by_breed(stats["all_prices"]),
         "price_trend": stats["price_trend"].to_dict("records"),
-        "charts": charts,
+        # 图表路径写盘前折成相对项目根：result.json 会随交付包发给别人，
+        # 绝对路径到那台机器上指不到任何东西。上面日志里打印的仍是绝对路径。
+        "charts": {k: chart_export.portable(v) if v else v
+                   for k, v in charts.items()},
     }
     out = config.OUTPUT_DIR / "result.json"
     out.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")

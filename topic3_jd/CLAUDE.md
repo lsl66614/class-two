@@ -127,7 +127,7 @@
 
 - **未登录必失败**：直连返回「京东验证」页，`div[data-sku]` 计数为 0
 - **首页也会风控**：playwright 独立 profile 访问 `www.jd.com` 返回「内容太火爆了」
-- **登录态来源**：Mega/ego 浏览器登录后导出 Cookie，注入 `.jdprofile`（账号 `qmb2817…`）
+- **登录态来源**：Mega/ego 浏览器登录后导出 Cookie，注入 `.jdprofile`
 - **容量 token 无关键词**：标题里「16G 1T」「16GB+512GB」都不写「内存/固态」，
   按数值大小归属（4~128 → 内存，256~8192 → 硬盘）比找关键词可靠
 - **图表离线可用**：pyecharts 默认从 `assets.pyecharts.org` 拉 echarts.js，
@@ -528,8 +528,8 @@ cd .. && ../.venv/Scripts/python.exe tests/test_health.py
 脚本已入库：`src/crawl_ego.mjs`（不是散落的临时文件）。
 
 ```bash
-# 前置：ego 浏览器已登录京东
-ego-browser nodejs -e "await import('file:///D:/crawler-course/topic3_jd/src/crawl_ego.mjs')"
+# 前置：ego 浏览器已登录京东。把 <项目根> 换成本机实际路径（脚本自己推输出目录，不写死盘符）
+ego-browser nodejs -e "await import('file:///<项目根>/topic3_jd/src/crawl_ego.mjs')"
 cp .jd-ego/raw-all.jsonl topic3_jd/data/raw.jsonl
 cd topic3_jd/src && ../../.venv/Scripts/python.exe main.py --offline
 ```

@@ -7,12 +7,21 @@
 
 import copy
 import shutil
+import sys
 from pathlib import Path
 
 from pptx import Presentation
 from pptx.dml.color import RGBColor
 from pptx.enum.text import PP_ALIGN
 from pptx.util import Cm, Pt
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from stats import collect          # 交付数字单一事实源，禁止再写死
+
+
+def _total_charts() -> int:
+    """三个课题 output/ 目录里 HTML 图的总和。stats.py 的 charts 就是这么数的。"""
+    return sum(c["charts"] for c in collect().values())
 
 HERE = Path(__file__).resolve().parent
 # 模板放在项目内固定位置，不再指向系统 Temp——Temp 会被清理，模板丢了整份 PPT 生成不了
@@ -238,10 +247,14 @@ def build():
     # 字号 17 是这一页的上限：再大一条就要折两行，折行后与下一组标题打架。
     set_text(s.shapes.add_textbox(Cm(2.51), Cm(2.8), Cm(28.8), Cm(1.0)),
              ["（一）课程设计内容"], size=22, bold=True, color=NAVY)
+    _s = collect()      # 数字来自 stats.py，随库实时更新，禁止写死
     add_bullets(s, Cm(2.51), Cm(3.85), Cm(28.8), Cm(6.2), [
-        ("课题一 城市天气与出行建议　", "中国气象局 7 天预报 + 实时观测 → 3 张图 + 逐日出行建议"),
-        ("课题二 农产品价格与地域差异　", "惠农网 123 条苹果报价 → 省份均价 + 价格区间分布表"),
-        ("课题三 电商商品比价与监控　", "京东 102 条笔记本商品 → 价格-热度散点 + 高性价比排行"),
+        ("课题一 城市天气与出行建议　",
+         f"中国气象局 {_s['课题一']['forecast_days']} 天预报 + {_s['课题一']['observations']} 条实时观测 → {_s['课题一']['charts']} 张图 + 逐日出行建议"),
+        ("课题二 农产品价格与地域差异　",
+         f"惠农网 {_s['课题二']['rows']} 条报价（苹果 + 土豆，{_s['课题二']['provinces']} 省）→ 省份均价 + 价格区间分布表"),
+        ("课题三 电商商品比价与监控　",
+         f"京东 {_s['课题三']['rows']} 条笔记本商品（{_s['课题三']['brands']} 品牌）→ 价格-热度散点 + 高性价比排行"),
     ], size=17, line_space=1.3, space_after=36)
 
     set_text(s.shapes.add_textbox(Cm(2.51), Cm(10.1), Cm(28.8), Cm(1.0)),
@@ -249,7 +262,7 @@ def build():
     add_bullets(s, Cm(2.51), Cm(11.15), Cm(28.8), Cm(6.2), [
         ("运行环境　", "Windows 11 · Python 3.12.12 · SQLite + SQLAlchemy · pyecharts 2.1.0"),
         ("主要依赖　", "requests · BeautifulSoup4 · pandas · APScheduler 3.11.3 · tenacity · playwright-cli"),
-        ("关键处理　", "12 张图表全部离线可开（echarts.js 本地化），拷到答辩机双击即显"),
+        ("关键处理　", f"{_total_charts()} 张图表全部离线可开（echarts.js 本地化），拷到答辩机双击即显"),
     ], size=17, line_space=1.3, space_after=36)
 
     # ---------- slide 5 三、实施过程（目录页） ----------
@@ -262,7 +275,7 @@ def build():
         "（一）项目计划　　12-15 启动 → 12-17 采集 → 12-21 调度 → 12-26 提交",
         "（二）需求分析　　三个课题的用户画像与功能 / 非功能需求",
         "（三）系统设计　　六层分层架构 · 业务流程 · 数据结构 · 界面布局",
-        "（四）系统实现　　采集 / 清洗 / 存储 / 分析四层代码 + 12 张图表",
+        f"（四）系统实现　　采集 / 清洗 / 存储 / 分析四层代码 + {_total_charts()} 张图表",
     ], size=21, bold=True, color=NAVY, space_after=16)
 
     # ---------- slide 6 （一）项目计划 ----------
@@ -277,7 +290,7 @@ def build():
         ("数据源勘察", "12-16", "逐个探测三个站点的可用端点与限速边界", "端点可用性结论"),
         ("采集实现", "12-17", "三个课题的 fetcher 与 clean 层", "可采集、可清洗"),
         ("存储与去重", "12-17", "设计表结构，实现幂等 upsert", "可入库、可重跑"),
-        ("可视化", "12-18", "实现分析层，图表离线化", "12 张图表"),
+        ("可视化", "12-18", "实现分析层，图表离线化", f"{_total_charts()} 张图表"),
         ("调度与完善", "12-21", "补 APScheduler、箱线图改为按省份分组", "功能完整"),
         ("文档与汇报", "12-23~26", "报告、PPT、预汇报、录屏", "全套交付材料"),
     ]
@@ -458,7 +471,7 @@ def build():
         ("难点三　数据口径比数量重要　", "热度有评价数 / 销量 / 互动三口径，混用会让散点图纵轴失真"),
         ("难点四　旧选择器全废　", "京东改版为 React + CSS Modules，类名带哈希，只写属性锚点不写死哈希"),
         ("关键技术　", "带退避重试 + 请求冷却 · 单位归一 · 前缀匹配拆分 · 对数轴处理长尾 · 幂等 upsert"),
-        ("优势与特色　", "六层架构三课题共用 · 换源只改一层 · 12 张图全部离线可开 · 数据口径全程标注"),
+        ("优势与特色　", f"六层架构三课题共用 · 换源只改一层 · {_total_charts()} 张图全部离线可开 · 数据口径全程标注"),
     ], size=16, line_space=1.1)
 
     # ---------- slide 13 五、总结（二）团队体会 ----------

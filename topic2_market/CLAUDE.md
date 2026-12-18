@@ -20,14 +20,21 @@
 - `src/db.py`: 存储层。两张表：`market_quote`（最新快照，唯一键 `(category, trade_date, product, place)` 幂等覆盖，
   含 `breed_filter` 列）、`market_quote_history`（每次采集的报价，主键含 `fetched_date`，只追加）。
   `query_stats()` 返回 `by_prov`/`by_product`/`by_city`（**均带 `品类` 列**）、`by_category`、`by_cat_prov`、
-  `coverage`（无阈值 distinct 覆盖数，供报告对比基线）、`price_trend`；
-  `last_fetched_at()` 给出库里最新真实采集时间（离线重放标注来源用）。
-  两处过滤是硬约束：`by_product` 排除 `product = category` 的行（那是没标品种的混合报价，
-  不是品种）；`by_cat_prov` 只留两品类都有样本的省份（单边省份画不出对比）
+  `by_breed_prov`（**同品种跨省**，`GROUP BY 品类,品种,省 HAVING 条数>=PROV_MIN_N`，
+  再用 `transform(nunique)>=2` 只留跨 ≥2 省的品种）、`coverage`（无阈值 distinct 覆盖数，
+  供报告对比基线）、`price_trend`；`all_prices` 除品类外还取 `product AS 品种`，
+  供品种级分箱。`last_fetched_at()` 给出库里最新真实采集时间（离线重放标注来源用）。
+  三处过滤是硬约束：`by_product` 排除 `product = category` 的行（那是没标品种的混合报价，
+  不是品种）；`by_cat_prov` 只留两品类都有样本的省份（单边省份画不出对比）；
+  `by_breed_prov` 排除混合报价且只留跨 ≥2 省的品种（单省画不出省间差异）
 - `src/analyze.py`: 可视化层。省份均价柱状、价格箱线、高价城市 TOP15、品种均价柱状、
-  价格区间表与饼图、采集日均价走势（读历史表，单日降级）、品类均价柱、品类 × 省份对比。
-  单品类图（prov_bar/price_box/product_bar/city_top）只画样本最多的那个品类，
+  价格区间表与饼图、采集日均价走势（读历史表，单日降级）、品类均价柱、品类 × 省份对比、
+  **同品种跨省均价对比**（`breed_prov_bar`）。单品类图
+  （prov_bar/price_box/product_bar/city_top）只画样本最多的那个品类，
   `_dominant_category()` 负责挑选——混画会让土豆那几根柱子被压成贴地的线。
+  `render_breed_prov_bar()` 另按「覆盖省份最多的品种」挑一个画（一套 y 轴只画一个品种，
+  两个品种量级差会把矮的压扁），表格则由报告层列全。`price_bins_by_breed()` 按品种切箱，
+  只留样本≥`PRODUCT_MIN_N` 的品种，键名「品类/品种」。
   四张图的标题由选中的品类动态生成，不硬编码「苹果」：样本最多的品类换成土豆时标题仍正确
 - `src/logger.py`: 日志适配层。`setup(component)` 同时输出终端与 `logs/market.log`
   （按天切分，保留 30 天）。handler 装配在 `common/log_setup.py`
@@ -52,14 +59,25 @@
 - `src/report.py`: 报告层。读 `result.json` 生成 `output/report.md`，每个数字能指回 JSON 字段，
   不重新计算。省份/品种/价格区间三节都按品类分块；第三节末尾另有一张**同省份跨品类对比**表，
   数据取自 `by_cat_prov`，只列两品类都有样本的省份（单边省份画不出对比）。
-  对比基线用 coverage 无阈值口径，不用过滤后的榜单 len
+  再往后是**同品种跨省对比**小节（取自 `by_breed_prov`，逐品种列各省均价与价差倍数，
+  这是官方「各省份同品种均价」要求的落点；旧 result.json 无此字段时整段跳过），
+  与**按品种划分的价格区间分布**（取自 `price_bins_by_breed`，每品种取主流/次主流档）。
+  对比基线用 coverage 无阈值口径，不用过滤后的榜单 len。`_cmp()` 对缺字段（new=None）
+  留空不编造，避免旧 result.json 触发崩溃
 - `data/market.db`: SQLite 库
 - `logs/`: 按天切分的日志文件
 - `tests/test_clean.py`: 清洗层、存储层与多品类聚合的回归测试，54 条断言（用临时库，不碰生产数据）
-- `tests/test_checkpoint.py`: 断点层回归测试，25 条断言（重定向 `CKPT_DIR` 到临时目录）
-- `output/`: 八张 HTML 图（prov_bar/price_box/city_top/product_bar/dist_table/dist_pie/
-  category_bar/cat_prov_bar）+ `price_trend.html`（单日降级为空串）+ `report.md` + `result.json`
-  + `assets/echarts.min.js`
+- `tests/test_checkpoint.py`: 断点层回归测试，43 条断言（重定向 `CKPT_DIR` 到临时目录；
+  含增量入库游标 commit / 跨进程重启 / ingests 异常游标不动 / 状态与行不同步夹游标 / purge 清游标）
+- `tests/test_incremental_commit.py`: 端到端验证「崩溃时已完成组合已在库里」，8 条断言
+- `tests/test_stale.py`: 陈旧检测基准回归，14 条断言（库内 fetched_at 老、result.json generated_at 新时
+  必须判 stale=True，防止离线重放洗掉陈旧状态）
+- `tests/test_breed_prov.py`: 同品种跨省口径回归，23 条断言（by_breed_prov 跨省过滤、
+  product=category 排除、HAVING 别名可用、品种级分箱、报告数字指回 result.json、
+  旧 result.json 兼容）
+- `output/`: 十张 HTML 图（prov_bar/price_box/city_top/product_bar/dist_table/dist_pie/
+  category_bar/cat_prov_bar/`breed_prov_bar` + `price_trend.html`，后者单日降级为空串）
+  + `report.md` + `result.json` + `assets/echarts.min.js`
 
 ## 断点续抓：40 分钟的任务不能"全丢重来"
 
@@ -95,9 +113,11 @@
 | `combos` | 每个组合的 `got`/`declared`/`stop_reason` | `stop_reason=no_data` 表示平台声明总数就是 0（最近一轮 48 个组合里 23 个），不是抓取失败 |
 | `coverage` | 全库无阈值 distinct 覆盖数（省份/城市/品种） | 与 `report.md` 基线对比用这一口径，不用榜单 len。当前 24 省 / 107 市 / 51 品种 |
 | `price_bins` | **按品类分块**的价格区间分布（分布表与饼图共用） | 每块的占比合计 100%，改桶边界只改 `analyze.price_bins` |
+| `price_bins_by_breed` | **按品种分块**的价格区间分布（键为「品类/品种」） | 样本≥`PRODUCT_MIN_N` 的品种才列入；报告第六节取主流/次主流档 |
 | `by_category` / `by_cat_prov` | 品类均价、品类 × 省份均价 | `by_cat_prov` 只含两品类都有样本的省份 |
-| `db_total_rows` | `market_quote` 总行数 | 当前 618（苹果 440 + 土豆 178） |
-| `charts` | 各图路径 | 空串说明该图数据不足被跳过 |
+| `by_breed_prov` | **同品种跨省**均价（每行 = 品类+品种+省） | 只含同品种跨 ≥2 省、每省≥`PROV_MIN_N` 条的品种；报告「同品种跨省对比」与 `breed_prov_bar.html` 的数据源 |
+| `db_total_rows` | `market_quote` 总行数 | 当前 768（随采集增长，读 result.json 实时值） |
+| `charts` | 各图路径（10 张） | 空串说明该图数据不足被跳过 |
 
 ## 快照表回答不了"这周涨了吗"
 
@@ -114,6 +134,11 @@
 
 ## 关键事实（全部实测）
 
+- **列表页是 Nuxt 服务端渲染，没有独立 JSON 端点**：实测 `.probe/*.html` 是 `<html data-n-head-ssr>`，
+  报价直接落在 HTML 的 `li.market-list-item` 里。实施方案「核心技术参考」写的是
+  「Requests 构造参数请求 JSON 接口」，但本站没有独立 JSON 端点——本课题用
+  `requests.get` 构造「品类/品种/省份/页码」URL 参数取页面、BeautifulSoup 解析 DOM，
+  并在 `report.md` 第八节如实写明这个差异，不编造接口
 - **分页路径**：`/hangqing/cdlist-<品类ID>-<品种ID>-<省ID>-0-0-<页>/`。**品种 ID 在第 2 段**（紧跟品类），
   不是第 3 段；品种ID=0 为不限品种，省ID=0 为全国不限。例：`cdlist-2001636-1035-0-15-0-1/` = 苹果/红富士/山东
 - **每个品种组合有独立的 5 页免费额度**：遍历多个品种能拿到远超单一口径的样本，且不碰登录墙

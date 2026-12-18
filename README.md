@@ -13,23 +13,39 @@
 
 `common/` 是三课题共用的图表离线化、日志装配与调度器装配模块，`_deliver/` 是汇报材料生成脚本（可选）。
 
-## 安装
+## 拿到压缩包后怎么开始
 
-需要 Python 3.12（本项目在 3.12.12 上实测通过）。
+包内顶层只有一个 `crawler-course/` 目录，解压即得完整项目，不会散一地。**已带数据**：
+三个 SQLite 库与课题三的 `data/raw.jsonl` 都在，所以装完依赖就能直接出图、看报告，不必先联网采集。
 
 ```bash
-# 1) 建虚拟环境（用 uv；也可用 python -m venv .venv）
+# 1) 建环境装依赖（Python 3.12；本项目在 3.12.12 上实测通过）
+cd crawler-course
 uv venv .venv --python 3.12
-
-# 2) 装依赖
 uv pip install -r requirements.txt --python .venv/Scripts/python.exe
+.venv/Scripts/playwright.exe install chromium      # 仅课题三需要，只需装一次
 
-# 3) 课题三还需要装一次浏览器内核（只需一次）
-.venv/Scripts/playwright.exe install chromium
+# 2) 不联网先验一遍：三课题各出一遍图
+cd topic1_weather/src && ../../.venv/Scripts/python.exe main.py --offline && ../../.venv/Scripts/python.exe report.py
+cd ../../topic2_market/src && ../../.venv/Scripts/python.exe main.py --offline && ../../.venv/Scripts/python.exe report.py
+cd ../../topic3_jd/src && ../../.venv/Scripts/python.exe main.py --offline
+
+# 3) 跑测试（503 条断言，纯 assert，不需要 pytest）
+cd ../.. && .venv/Scripts/python.exe topic1_weather/tests/test_advice.py
 ```
 
-> 本项目的 `.venv` 是用 uv 创建的，里面**没有 pip**。
-> 所以要用 `uv pip ... --python .venv/Scripts/python.exe`，不要用 `.venv/Scripts/python.exe -m pip`。
+> 本项目原有的 `.venv` 是用 uv 创建的，里面**没有 pip**。所以重建后也要用
+> `uv pip ... --python .venv/Scripts/python.exe`，不要用 `.venv/Scripts/python.exe -m pip`。
+> 用 `python -m venv .venv` 建的普通环境则不受此限。
+
+**包里没有的东西**（都不该有）：`.venv/`（248 MB，按上面的命令重建）、`.git/`、
+`.jdprofile*/`（含京东登录 Cookie）、`.playwright-cli/`、`.probe/`（含真实 Cookie 与 token）、
+`logs/`（运行日志，换机器无意义）。
+
+**需要联网才有输出的部分**：课题一/二/三的联网采集（`main.py` 不带 `--offline`）、
+课题三的浏览器采集（要先登录京东）、三个 `scheduler.py --once`。
+课题一、二的跨天走势图与课题三的降价榜需要两个采集日，包里的库只有一天，
+这几张图按设计降级为空——不是坏了。
 
 ## 怎么跑
 
@@ -64,7 +80,7 @@ cd topic3_jd/src && ../../.venv/Scripts/python.exe scheduler.py
 
 ## 测试
 
-十个测试文件都是纯断言计数器，不依赖 pytest，直接跑：
+十三个测试文件都是纯断言计数器，不依赖 pytest，直接跑：
 
 ```bash
 .venv/Scripts/python.exe topic1_weather/tests/test_advice.py   # 37 条
@@ -79,9 +95,11 @@ cd topic3_jd/src && ../../.venv/Scripts/python.exe scheduler.py
 .venv/Scripts/python.exe topic2_market/tests/test_checkpoint.py # 25 条
 .venv/Scripts/python.exe topic3_jd/tests/test_clean.py          # 131 条
 .venv/Scripts/python.exe topic3_jd/tests/test_health.py         # 25 条
+.venv/Scripts/python.exe common/tests/test_scheduler_base.py    # 37 条
 ```
 
-每个都在 `tempfile.mkdtemp()` 里建临时库，不碰 `data/` 下的真实数据。
+合计 503 条断言。业务测试都在 `tempfile.mkdtemp()` 里建临时库，不碰 `data/` 下的真实数据；
+调度测试在内存里装配 `BackgroundScheduler`，不启动、不联网。
 
 ## 产出在哪
 
@@ -103,8 +121,11 @@ topic3_jd/logs/           jd.log
   不是每天新建一个日期名文件。handler 装配在 `common/log_setup.py`，各课题的 `src/logger.py` 只定文件名。
 - `price_trend.html` 是价格走势图，需要**两天以上**的历史数据才出图；首次运行只有一天，
   该图不出、`result.json` 的 `price_trend` 为空，属正常降级，跑满两天后自动出现。
-- `result.json` 里的 `stale` / `stale_info` 用于判断**上次结果是不是太旧**（课题一阈值 12 小时，
-  课题二、三 30 小时）。它为 `true` 说明调度器可能已经停了，不是本次采集失败。
+- `result.json` 里的 `stale` / `stale_info` 用于判断**上次结果是不是太旧**（课题一阈值 18 小时，
+  由 07:00/19:00 的采集间隔 ×1.5 推导；课题二、三 30 小时）。它为 `true` 说明调度器可能已经停了，
+  不是本次采集失败。
+- `result.json` 里的图表路径是**相对项目根**的（如 `topic1_weather/output/temp_trend.html`），
+  不是绝对路径——交付包换台机器也能顺着找。程序内部读写仍用绝对路径，只在落盘那一刻折。
 
 ## 换数据库
 

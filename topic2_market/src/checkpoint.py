@@ -46,13 +46,19 @@ class RunCheckpoint:
     """
 
     def __init__(self, day: str, done: dict | None = None,
-                 resume: dict | None = None, round_no: int = 1):
+                 resume: dict | None = None, round_no: int = 1,
+                 flushed: int = 0):
         self.day = day
         # key → {category, breed, prov, got, declared, pages, stop_reason}
         self.done: dict[str, dict] = done or {}
         # key → 下次应从第几页开始（只对被打断、尚未完成的组合有效）
         self.resume: dict[str, int] = resume or {}
         self.round_no = round_no
+        # rows 里**已提交入库**的前缀长度（增量入库游标）。
+        # 用下标前缀而不是「已提交组合集合」：同一 (品种,省份) 组合被打断后
+        # 续抓，其行分多次 append，集合口径会把半截组合整批跳过或整批重提。
+        # 前缀口径只关心"哪几行还没提交过"，天然幂等。
+        self.flushed = max(0, int(flushed))
         self._rows: list[dict] = []
         self._rows_fh = None
 
@@ -73,8 +79,12 @@ class RunCheckpoint:
                 st = None
             if st and st.get("day") == day:
                 ck = cls(day, st.get("done") or {}, st.get("resume") or {},
-                         int(st.get("round") or 1))
+                         int(st.get("round") or 1), int(st.get("flushed") or 0))
                 ck._load_rows()
+                # 上次崩溃时可能先写了 rows.jsonl、还没推进 flushed（或反之）。
+                # 游标比行数大只能说明状态与行文件不同步，夹到合法区间，
+                # 宁可重提一次（upsert 幂等）也不许漏掉任何一行。
+                ck.flushed = min(ck.flushed, len(ck._rows))
                 return ck
             # 跨日的旧断点没有复用价值，直接清掉，避免 rows.jsonl 越积越大
             cls(day).purge()
@@ -103,6 +113,7 @@ class RunCheckpoint:
             "round": self.round_no,
             "done": self.done,
             "resume": self.resume,
+            "flushed": self.flushed,
         }, ensure_ascii=False, indent=1), encoding="utf-8")
 
     # ---------------- 进度 ----------------
@@ -157,6 +168,32 @@ class RunCheckpoint:
     def rows(self) -> list[dict]:
         return self._rows
 
+    def pending_rows(self) -> list[dict]:
+        """还没提交入库的那段行（游标之后的尾巴）。"""
+        return self._rows[self.flushed:]
+
+    def commit(self, ingest) -> int:
+        """把游标之后的行交给 `ingest(df)` 入库，成功才推进游标。
+
+        为什么需要它：`run_once` 原本在整轮采集结束后才 `upsert_quotes`，
+        一轮 40~70 分钟，中途被杀虽然 `rows.jsonl` 保住了行，库里没有——
+        必须重启续跑到完才落库。边采边提交把「已抓但没入库」的窗口
+        从整轮缩到单个组合。
+
+        游标在 `ingest` 返回后才前进：入库抛异常时游标不动，
+        下一次调用连同这批一起重提。`upsert_quotes` 按唯一键幂等，
+        重提不会产生重复行，所以这里宁可重做不可漏做。
+
+        返回本次提交的行数；没有待提交行时返回 0，不调用 ingest。
+        """
+        pend = self.pending_rows()
+        if not pend:
+            return 0
+        n = ingest(pend)
+        self.flushed += len(pend)
+        self._save_state()
+        return n or 0
+
     # ---------------- 清理 ----------------
 
     def purge(self) -> None:
@@ -164,6 +201,7 @@ class RunCheckpoint:
         self.done.clear()
         self.resume.clear()
         self._rows.clear()
+        self.flushed = 0
         for p in (STATE_FILE, ROWS_FILE):
             try:
                 p.unlink()
@@ -173,6 +211,7 @@ class RunCheckpoint:
     # ---------------- 报告 ----------------
 
     def restored_summary(self) -> str:
-        """给日志用的一句话：续了几个组合、已有多少行。"""
+        """给日志用的一句话：续了几个组合、已有多少行、其中几行已入库。"""
         return (f"续用断点：已完成 {len(self.done)} 个组合、"
-                f"待续 {len(self.resume)} 个、已落盘 {len(self._rows)} 行")
+                f"待续 {len(self.resume)} 个、已落盘 {len(self._rows)} 行"
+                f"（其中 {self.flushed} 行已入库，余 {len(self._rows) - self.flushed} 行待补提交）")

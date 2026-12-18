@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-17 19:50:59",
+  "generated_at": "2026-12-17 21:24:12",
   "clean_report": {
     "raw": 352,
     "drop_no_title": 0,
@@ -1429,24 +1429,28 @@
   "offline_ready": true,
   "offline": {
     "offline_ready": true,
-    "echarts_local": "D:/crawler-course/topic3_jd/output/assets/echarts.min.js",
+    "echarts_local": "topic3_jd/output/assets/echarts.min.js",
     "echarts_size": 1117939,
     "cdn_dependent": []
   },
   "stale": false,
   "stale_info": {
     "stale": false,
-    "previous_generated_at": "2026-12-17 19:24:49",
-    "age_hours": 0.4,
+    "previous_generated_at": "2026-12-17 21:17:49",
+    "age_hours": 0.1,
     "threshold_hours": 30,
     "note": "数据新鲜"
   },
   "health": {
+    "last_ok_at": null,
+    "last_result": "blocked",
+    "item_count": 0,
+    "consecutive_failures": 1,
     "blocked": false,
-    "last_result": "unknown",
-    "consecutive_failures": 0,
-    "reason": "",
-    "note": "尚无运行记录"
+    "reason": "RuntimeError: 桩：不联网",
+    "kind": "error",
+    "blocked_since": null,
+    "last_attempt_at": "2026-12-17 20:11:43"
   },
   "by_brand": [
     {
@@ -1974,14 +1978,14 @@
   "price_change": [],
   "item_count": 278,
   "charts": {
-    "scatter": "D:\\crawler-course\\topic3_jd\\output\\price_comment_scatter.html",
-    "brand_bar": "D:\\crawler-course\\topic3_jd\\output\\brand_bar.html",
-    "ram_pie": "D:\\crawler-course\\topic3_jd\\output\\ram_pie.html",
-    "value_top": "D:\\crawler-course\\topic3_jd\\output\\value_top.html",
+    "scatter": "topic3_jd/output/price_comment_scatter.html",
+    "brand_bar": "topic3_jd/output/brand_bar.html",
+    "ram_pie": "topic3_jd/output/ram_pie.html",
+    "value_top": "topic3_jd/output/value_top.html",
     "price_trend": "",
-    "model_bar": "D:\\crawler-course\\topic3_jd\\output\\model_bar.html",
-    "series_spread": "D:\\crawler-course\\topic3_jd\\output\\series_spread.html",
-    "keyword_bar": "D:\\crawler-course\\topic3_jd\\output\\keyword_bar.html",
+    "model_bar": "topic3_jd/output/model_bar.html",
+    "series_spread": "topic3_jd/output/series_spread.html",
+    "keyword_bar": "topic3_jd/output/keyword_bar.html",
     "price_change": ""
   }
 }

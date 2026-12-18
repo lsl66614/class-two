@@ -5,6 +5,7 @@
 [PROTOCOL]: 更新本头后同步检查 ../CLAUDE.md
 """
 
+import sqlite3
 import sys
 from pathlib import Path
 
@@ -15,6 +16,22 @@ from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_BREAK
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Cm, Pt, RGBColor
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from stats import collect          # 交付数字单一事实源，禁止再写死
+
+_ROOT = Path(__file__).resolve().parent.parent
+
+
+def _cat_amt(t: dict, cat: str) -> int:
+    """课题二里某品类的条数。t 是 collect()['课题二']。"""
+    db = _ROOT / "topic2_market" / "data" / "market.db"
+    con = sqlite3.connect(db)
+    try:
+        return con.execute("SELECT COUNT(*) FROM market_quote WHERE category=?",
+                           (cat,)).fetchone()[0]
+    finally:
+        con.close()
 
 OUT = Path(__file__).resolve().parent / "《数据采集》课程设计总结报告.docx"
 
@@ -355,13 +372,18 @@ def build():
 
     para(doc, "本项目包含三个课题，共用一套分层代码范式，各自独立可运行。三个课题的完成情况如下。")
 
+    t = collect()
     table(
         doc,
         ["课题", "名称", "数据源", "采集结果", "输出图表"],
         [
-            ["课题一", "城市天气与出行建议", "中国气象局\nweather.cma.cn", "7 天预报\n+ 6 条实时观测", "3 张"],
-            ["课题二", "农产品价格与地域差异", "惠农网行情大厅\ncnhnb.com", "123 条苹果报价\n10 个省份", "5 张"],
-            ["课题三", "电商商品比价与监控", "京东搜索页\nsearch.jd.com", "102 条笔记本商品\n6 个品牌", "4 张"],
+            ["课题一", "城市天气与出行建议", "中国气象局\nweather.cma.cn",
+             f"{t['课题一']['forecast_days']} 天预报\n+ {t['课题一']['observations']} 条实时观测", f"{t['课题一']['charts']} 张"],
+            ["课题二", "农产品价格与地域差异", "惠农网行情大厅\ncnhnb.com",
+             f"{t['课题二']['rows']} 条报价（苹果 {t['课题二']['by_category'] and _cat_amt(t['课题二'], '苹果')}\n"
+             f"土豆 {_cat_amt(t['课题二'], '土豆')}）\n{t['课题二']['provinces']} 个省份", f"{t['课题二']['charts']} 张"],
+            ["课题三", "电商商品比价与监控", "京东搜索页\nsearch.jd.com",
+             f"{t['课题三']['rows']} 条笔记本商品\n{t['课题三']['brands']} 个品牌", f"{t['课题三']['charts']} 张"],
         ],
         widths=[1.8, 4.2, 4.2, 3.6, 2.2],
     )
@@ -648,9 +670,13 @@ _BRAND_LOOKUP = sorted(
 _SERIES_OWNER = {"拯救者": "联想", "小新": "联想", "天选": "华硕", ...}""",
                caption="代码 3-5  品牌与系列两级归一（topic3_jd/src/clean.py:18）")
 
-    para(doc, "课题三还有一个坑是二手商品混排。102 条数据里有 29 条是二手，"
-              "二手均价 2019 元、全新均价 5326 元，相差 2.6 倍。若不拆开就做品牌均价对比，"
-              "结论会被彻底带偏。因此成色单独识别，三个聚合只统计全新。")
+    _t3 = collect()["课题三"]
+    para(doc, f"课题三还有一个坑是二手商品混排。{_t3['rows']} 条数据里有 "
+              f"{_t3['condition'].get('二手', 0)} 条是二手，"
+              f"二手均价 {_t3['avg_by_condition'].get('二手')} 元、"
+              f"全新均价 {_t3['avg_by_condition'].get('全新')} 元，"
+              "相差数倍。若不拆开就做品牌均价对比，结论会被彻底带偏。"
+              "因此成色单独识别，三个聚合只统计全新。")
 
     code_block(doc, """_USED_TITLE = ["二手", "成新", "95新", "9成新", "9-99新", "准新", "翻新", "官翻"]
 _USED_SHOP = ["二手", "优品二手", "爱收收"]
@@ -698,18 +724,29 @@ def parse_condition(title: str | None, shop: str | None) -> str:
               "因此 18 日的小雪叠加低温，出行建议判定为最高风险日。"
               "评分最高的是 12 月 20 日（晴，6℃/-1℃）。")
 
-    para(doc, "课题二（123 条报价，10 个省份）：全国均价 5.95 元/公斤，最低 1.54、最高 15.12。"
-              "省份均价排序为新疆 9.56 > 云南 9.14 > 陕西 9.04 > 四川 7.45 > 甘肃 5.93 > "
-              "山东 5.58 > 河南 4.37 > 辽宁 3.94 > 山西 3.91 > 河北 3.47（元/公斤）。"
-              "价格区间分布上，2-4 元/公斤一档最多，占 36.6%；10-15 元/公斤次之，占 17.1%。"
-              "品种维度，秦脆均价 11.64 元最高，嘎啦 2.15 元最低，差距 5.4 倍。")
+    _t2 = collect()["课题二"]
+    _rows = _t2["rows"]
+    _pct = _cat_amt(_t2, "苹果") / _rows * 100
+    para(doc,
+         f"课题二（{_rows} 条报价，覆盖 {_t2['provinces']} 个省份、{_t2['breeds']} 个品种）："
+         f"苹果均价 {_t2['by_category']['苹果']} 元/公斤（{_t2['range']['苹果'][0]}~"
+         f"{_t2['range']['苹果'][1]}），土豆均价 {_t2['by_category']['土豆']} 元/公斤"
+         f"（{_t2['range']['土豆'][0]}~{_t2['range']['土豆'][1]}），"
+         f"两个品类相差约 {_t2['by_category']['苹果'] / _t2['by_category']['土豆']:.0f} 倍。"
+         f"采集按「品类 × 品种 × 省份」组合展开（默认 632 个组合，每组合 5 页免费额度），"
+         f"苹果 {_cat_amt(_t2, '苹果')} 条、土豆 {_cat_amt(_t2, '土豆')} 条。"
+         "省份均价榜混合了产地溢价与该省产出品种构成——苹果在云南均价高而土豆低，"
+         "正是品种结构造成的地域差异，跨品类对比须分开读（详见课题二 report.md）。")
 
-    para(doc, "课题三（102 条，其中全新 73 条）：全新均价 5326 元（2099~15499），"
-              "二手均价 2019 元（688~3096）。厂商均价排序为苹果 8495 > 华硕 5996 > "
-              "机械革命 5062 > 联想 4797 > 荣耀 3789 > 惠普 3199（元，仅全新）。"
-              "系列维度 MacBook 8495 元最高，小新 4333 元最低。内存主流是 16 GB，"
-              "占全新机型 38/53 条（72%）。热度口径上，91 条只有销量、11 条有真实评价数，"
-              "两者不可混用，已在图表副标题注明。")
+    _t3 = collect()["课题三"]
+    _new, _used = _t3["condition"].get("全新", 0), _t3["condition"].get("二手", 0)
+    para(doc,
+         f"课题三（{_t3['rows']} 条，其中全新 {_new} 条、二手 {_used} 条）："
+         f"全新均价 {_t3['avg_by_condition'].get('全新')} 元，"
+         f"二手均价 {_t3['avg_by_condition'].get('二手')} 元。"
+         "厂商均价排序为苹果 > 华硕 > 机械革命 > 联想 > 荣耀 > 惠普（元，仅全新）。"
+         f"覆盖 {_t3['brands']} 个品牌、两个关键词（笔记本电脑、游戏本）各 3 页。"
+         "热度口径上多数商品只有销量、少数有真实评价数，两者不可混用，已在图表副标题注明。")
 
     # ---------- 四、项目分工与完成情况 ----------
     heading(doc, "四、项目分工与完成情况")
@@ -799,18 +836,22 @@ def parse_condition(title: str | None, shop: str | None) -> str:
 |   |-- CLAUDE.md              模块文档（L2）
 |   |-- src/                   config fetcher clean db advice analyze main scheduler
 |   |-- data/weather.db        SQLite 库
-|   +-- output/                3 张 HTML 图 + result.json
+|   +-- output/                {t1c} 张 HTML 图 + result.json
 |-- topic2_market/             课题二 农产品
 |   |-- CLAUDE.md              模块文档（L2）
 |   |-- src/                   config fetcher clean db analyze main
 |   |-- data/market.db
-|   +-- output/                5 张 HTML 图 + result.json
+|   +-- output/                {t2c} 张 HTML 图 + result.json
 +-- topic3_jd/                 课题三 京东
     |-- CLAUDE.md              模块文档（L2）
     |-- src/                   config fetcher clean db analyze main
-    |-- data/raw.jsonl         原始抓取数据（120 条）
+    |-- data/raw.jsonl         原始抓取数据
     |-- data/jd.db
-    +-- output/                4 张 HTML 图 + result.json + assets/""")
+    +-- output/                {t3c} 张 HTML 图 + result.json + assets/""".format(
+        t1c=collect()["课题一"]["charts"],
+        t2c=collect()["课题二"]["charts"],
+        t3c=collect()["课题三"]["charts"],
+    ))
 
     para(doc, "代码规模：Python 源文件 18 个，合计约 2250 行（不含虚拟环境）。"
               "其中课题一 472 行、课题二 624 行、课题三 826 行、common 59 行。"

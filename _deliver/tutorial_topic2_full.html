@@ -495,32 +495,32 @@ while i < len(combos):
 
 <p>新建 <code>scheduler.py</code>。调度器与 <code>main.py</code> 单向依赖（<code>main</code> 不关心调度存在），保证 <code>run_once()</code> 既能被定时器调、也能被 CLI 手动调一次。</p>
 
+<div class="note"><strong>装配逻辑在 <code>common/scheduler_base.py</code>，三个课题共用。</strong> 下面贴的是装配逻辑本身（从 <code>scheduler_base.build_scheduler</code> 摘出）；本课题的 <code>src/scheduler.py</code> 只是薄适配层，只写作业体 <code>run_once_job()</code>、作业名前缀 <code>market</code> 与日志组件名。</div>
+
 <pre><code>from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.schedulers.blocking import BlockingScheduler
 from apscheduler.triggers.cron import CronTrigger
 
-def build_scheduler(blocking=True):
+def build_scheduler(config, job, name, log, args=(), blocking=True, note=""):
     sched = BlockingScheduler() if blocking else BackgroundScheduler()
     if config.SCHEDULE_MODE == "cron":
         # APScheduler 的 hour 参数只接受字符串或列表，不接受元组——
         # 传元组会被 str() 成 "(10,)"，报 Unrecognized expression "(10"。
         hours = ",".join(str(h) for h in config.SCHEDULE_CRON_HOURS)
         sched.add_job(
-            run_once_job, CronTrigger(hour=hours, minute=config.SCHEDULE_CRON_MINUTE),
-            id="market_daily", replace_existing=True,
-            misfire_grace_time=600,   # 机器休眠错过触发点时，10 分钟内补跑
+            job, CronTrigger(hour=hours, minute=config.SCHEDULE_CRON_MINUTE),
+            id=f"{name}_daily", replace_existing=True,
+            misfire_grace_time=config.MISFIRE_GRACE_SEC,
             coalesce=True,            # 错过多次只补一次，不连发
         )
     else:   # SCHEDULE_MODE="interval" 时按小时间隔触发
-        sched.add_job(run_once_job, IntervalTrigger(hours=config.SCHEDULE_INTERVAL_HOURS), ...)
-
-def run_forever():
-    sched = build_scheduler(blocking=True)
-    sched.start()      # 阻塞在这里，直到 Ctrl-C
-    # Ctrl-C 优雅退出：sched.shutdown(wait=False)
+        sched.add_job(job, IntervalTrigger(hours=config.SCHEDULE_INTERVAL_HOURS), ...)
+    return sched
 </code></pre>
 
-<p><strong>两个触发器的区别</strong>：<code>cron</code> 是固定时刻（默认每天 10 点），<code>interval</code> 是固定间隔小时数。<code>misfire_grace_time=600</code> 解决机器休眠错过触发点的补跑，<code>coalesce=True</code> 解决错过多次只补一次，避免连发把配额耗光。</p>
+<p><strong>两个触发器的区别</strong>：<code>cron</code> 是固定时刻（默认每天 10 点），<code>interval</code> 是固定间隔小时数。<code>misfire_grace_time</code> 解决机器休眠错过触发点的补跑，<code>coalesce=True</code> 解决错过多次只补一次，避免连发把配额耗光。</p>
+
+<p><strong>本课题的宽限是 7200 秒，不是 600</strong>：单轮实测 47~70 分钟（632 个组合、每轮 9 个请求 + 600 秒冷却），600 秒的宽限连一轮都容不下。<strong>这个参数必须跟着任务特性走，不能照抄别的课题。</strong></p>
 
 <p><strong>验证调度</strong>：跑 <code>python scheduler.py --once</code>，不用等定时点，立即跑一轮完整流程，确认调度链路能跑通。</p>
 

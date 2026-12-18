@@ -2,7 +2,8 @@
 [INPUT]: 依赖 config.DSN；依赖 sqlalchemy
 [OUTPUT]: 导出 init_schema()、upsert_quotes(df, fetched_at) 返回写入行数、
           insert_quote_history(df, fetched_at) 返回追加行数、count_rows()、
-          query_stats(engine) 提供分析用聚合（含按采集日的价格走势与无阈值 coverage 覆盖数）
+          query_stats(engine) 提供分析用聚合（含按采集日的价格走势、无阈值 coverage 覆盖数，
+          以及同品种跨省的 by_breed_prov 与品种级分箱所需的 all_prices）
 [POS]: topic2_market 的存储层。market_quote 存"当前值"（唯一键幂等覆盖），
        market_quote_history 存"每次采集的报价"（主键含 fetched_date，只追加）。
        要回答"这周苹果涨了吗"，必须读历史表——快照表回答不了。
@@ -254,8 +255,11 @@ def query_stats() -> dict[str, pd.DataFrame]:
         # prov_short 一起取出：箱线图要按省份分组，只给价格列就画不出地域差异。
         # 品类也要取：价格区间分布必须按品类分开统计，苹果与土豆的量级差 6 倍，
         # 混在一起「0-2 元/公斤」那档全是土豆，读图的人会以为苹果也很便宜。
+        # 品种同样要取：方案要求统计「不同品种」的价格区间分布，
+        # 按品类切箱只能回答「苹果贵还是土豆便宜」，回答不了「红富士与黄元帅差多少」。
         all_prices = pd.read_sql(text(
-            "SELECT price_kg, prov_short, category AS 品类 FROM market_quote"),
+            "SELECT price_kg, prov_short, category AS 品类, product AS 品种 "
+            "FROM market_quote"),
             conn)
 
         # 城市聚合带品类：实测 15 个城市同时有苹果与土豆的报价（山东潍坊、河北保定…）。
@@ -273,27 +277,59 @@ def query_stats() -> dict[str, pd.DataFrame]:
         # 覆盖广度：distinct 计数，不设样本阈值。
         # 与 by_prov/by_product 榜单分开——榜单要过滤噪声，覆盖数要的是"采到了多少"。
         # 报告里"本次比基线多采了 N 个省/市/品种"用这个，不用过滤后的 len。
+        #
+        # 品种必须排除 product=category 的行（2026-12-18 修正）。全国口径不筛品种时
+        # 抓到的报价，卖家没标品种，页面 product 直接显示品类名——那不是品种。
+        # by_product 早就过滤了，这里漏过滤，导致同一个数在报告里两处自相矛盾：
+        # 品种榜说 25 个苹果品种，覆盖数说 26，读者会去找那第 26 个不存在的东西。
+        # 实测库里 125 行是这种混合报价。
         coverage = pd.read_sql(text("""
             SELECT
               COUNT(DISTINCT CASE WHEN prov_short IS NOT NULL AND prov_short<>''
                                   THEN prov_short END) AS 省份,
               COUNT(DISTINCT CASE WHEN city IS NOT NULL THEN city END) AS 城市,
-              COUNT(DISTINCT product) AS 品种
+              COUNT(DISTINCT CASE WHEN product<>category THEN product END) AS 品种
             FROM market_quote
         """), conn).iloc[0].to_dict()
 
         # 品类维度：跨品类对比的原料。苹果与土豆的品种表完全独立，
         # 只有按 category 分组才能回答"同为产地，苹果和土豆的价差结构一样吗"。
         # 样本下限用 PRODUCT_MIN_N 同档：品类下品种多，单品类 5 条以下的均值没有代表性。
+        # 品种数同样排除 product=category 的混合报价行，口径与 coverage 一致。
+        # 注意 WHERE 里**不能**加这个条件：均价、条数必须继续包含那 125 行——
+        # 它们是真实的苹果报价，只是没标品种。过滤它们会让"苹果均价"
+        # 凭空少掉 1/4 的样本，那是为了报表数字好看而篡改统计范围。
+        # 只有"这一品类下有几种品种"这个问题才该把它们剔出去。
         by_category = pd.read_sql(text(f"""
             SELECT category AS 品类, COUNT(*) AS 条数,
                    ROUND(AVG(price_kg),2) AS 均价,
                    ROUND(MIN(price_kg),2) AS 最低, ROUND(MAX(price_kg),2) AS 最高,
-                   COUNT(DISTINCT product) AS 品种数,
+                   COUNT(DISTINCT CASE WHEN product<>category THEN product END) AS 品种数,
                    COUNT(DISTINCT prov_short) AS 省份数
             FROM market_quote WHERE price_kg IS NOT NULL
             GROUP BY category HAVING 条数>={prod_floor} ORDER BY 均价 DESC
         """), conn)
+
+        # 同品种跨省：剥离品种结构后，真正回答「同是红富士，哪个省贵」。
+        # 上面的 by_prov 按品类分省，仍混着品种——一个省均价高，可能是因为它主产秦脆，
+        # 不是因为产地溢价。这张表按 (品类, 品种, 省) 分组，只留同一品种跨 >=2 省的：
+        # 单省品种画不出省间对比，留在表里只会让人误以为"这个品种只有一个省有报价"。
+        # 每省 >=3 条沿用 PROV_MIN_N 的下限口径，档位一致；"每省几条"由 prov_floor 决定。
+        # product<>category 排除没标品种的混合报价（口径与 by_product/coverage 一致）。
+        by_breed_prov = pd.read_sql(text(f"""
+            SELECT category AS 品类, product AS 品种, prov_short AS 省份,
+                   COUNT(*) AS 条数, ROUND(AVG(price_kg),2) AS 均价
+            FROM market_quote
+            WHERE price_kg IS NOT NULL AND product<>category
+              AND prov_short IS NOT NULL AND prov_short<>''
+            GROUP BY category, product, prov_short HAVING 条数>={prov_floor}
+        """), conn)
+        if not by_breed_prov.empty:
+            # 只留同品种覆盖 >=2 省的行；用 transform 而非先聚合再 join，保持列结构。
+            keep = by_breed_prov.groupby(["品类", "品种"])["省份"].transform("nunique") >= 2
+            by_breed_prov = by_breed_prov[keep].sort_values(
+                ["品类", "品种", "均价"], ascending=[True, True, False]
+            ).reset_index(drop=True)
 
         # 品类 × 省份：同一省份里两个品类各卖什么价。
         #
@@ -330,4 +366,5 @@ def query_stats() -> dict[str, pd.DataFrame]:
     return {"by_prov": by_prov, "by_product": by_product,
             "all_prices": all_prices, "by_city": by_city,
             "by_category": by_category, "by_cat_prov": by_cat_prov,
+            "by_breed_prov": by_breed_prov,
             "coverage": coverage, "price_trend": price_trend}

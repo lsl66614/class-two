@@ -1,6 +1,6 @@
 {
   "city": "郑州",
-  "generated_at": "2026-12-17 20:12:21",
+  "generated_at": "2026-12-17 21:23:52",
   "offline_replay": true,
   "clean_report": {
     "raw": 7,
@@ -15,14 +15,14 @@
   "offline_ready": true,
   "offline": {
     "offline_ready": true,
-    "echarts_local": "D:/crawler-course/topic1_weather/output/assets/echarts.min.js",
+    "echarts_local": "topic1_weather/output/assets/echarts.min.js",
     "echarts_size": 1117939,
     "cdn_dependent": []
   },
   "stale": false,
   "stale_info": {
     "stale": false,
-    "previous_generated_at": "2026-12-17 20:04:18",
+    "previous_generated_at": "2026-12-17 21:17:24",
     "age_hours": 0.1,
     "threshold_hours": 18.0,
     "note": "数据新鲜"
@@ -1131,12 +1131,12 @@
         "text_changed": true
       }
     ],
-    "chart": "D:\\crawler-course\\topic1_weather\\output\\forecast_drift.html"
+    "chart": "topic1_weather/output/forecast_drift.html"
   },
   "charts": {
-    "temp_trend": "D:\\crawler-course\\topic1_weather\\output\\temp_trend.html",
-    "weather_pie": "D:\\crawler-course\\topic1_weather\\output\\weather_pie.html",
-    "advice_bar": "D:\\crawler-course\\topic1_weather\\output\\advice_bar.html",
-    "forecast_drift": "D:\\crawler-course\\topic1_weather\\output\\forecast_drift.html"
+    "temp_trend": "topic1_weather/output/temp_trend.html",
+    "weather_pie": "topic1_weather/output/weather_pie.html",
+    "advice_bar": "topic1_weather/output/advice_bar.html",
+    "forecast_drift": "topic1_weather/output/forecast_drift.html"
   }
 }

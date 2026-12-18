@@ -173,7 +173,10 @@ def run_once(keywords=None, pages: int = config.MAX_PAGES, offline: bool = False
         "price_trend": stats["price_trend"].to_dict("records"),
         "price_change": stats["price_change"].head(30).to_dict("records"),
         "item_count": int(len(stats["items"])),
-        "charts": charts,
+        # 图表路径写盘前折成相对项目根：result.json 会随交付包发给别人，
+        # 绝对路径到那台机器上指不到任何东西。上面日志里打印的仍是绝对路径。
+        "charts": {k: chart_export.portable(v) if v else v
+                   for k, v in charts.items()},
     }
     out = config.OUTPUT_DIR / "result.json"
     out.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")

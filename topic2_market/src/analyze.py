@@ -1,8 +1,9 @@
 """
 [INPUT]: 依赖 pyecharts 的 Bar/Boxplot/Pie/Line；依赖 pandas 聚合结果；依赖 common/chart_export 做离线化
 [OUTPUT]: 导出 render_prov_bar / render_price_box / render_city_top / render_product_bar /
-          render_dist_table / render_dist_pie / render_price_trend 与 price_bins，
-          均写 HTML 到 output/
+          render_dist_table / render_dist_pie / render_price_trend / render_category_bar /
+          render_cat_prov_bar / render_breed_prov_bar 与 price_bins / price_bins_by_category /
+          price_bins_by_breed，均写 HTML 到 output/
 [POS]: topic2_market 的可视化层。只读聚合表，不碰网络与数据库；
        走势图读历史表，只有 1 个采集日时降级返回空串
 [PROTOCOL]: 更新本头后同步检查 topic2_market/CLAUDE.md
@@ -235,6 +236,69 @@ def price_bins_by_category(all_prices) -> dict[str, list[dict]]:
     return out
 
 
+def price_bins_by_breed(all_prices, min_n: int | None = None) -> dict[str, list[dict]]:
+    """按品种分别切箱。方案要求统计「不同品种」的价格区间分布。
+
+    按品类切箱只回答了「苹果贵还是土豆便宜」，那是品类之间的量级差。
+    品种级切箱才回答「同一品类里红富士和秦脆的价位分布差在哪一档」，
+    这正是官方要求的那张表的落点。
+
+    只保留样本数达标的品种（默认 config.PRODUCT_MIN_N）：一条报价的"分布"是假的。
+    品种名跨品类不通用（黄心土豆与黄元帅不在同一层级），所以键是「品类/品种」。
+    product = category 的行不是品种，是没标品种的混合报价，跳过。
+    """
+    if "品类" not in all_prices.columns or "品种" not in all_prices.columns:
+        return {}
+    floor = config.PRODUCT_MIN_N if min_n is None else min_n
+    out: dict[str, list[dict]] = {}
+    for (cat, breed), g in all_prices.groupby(["品类", "品种"], dropna=True):
+        if cat == breed:                      # 没标品种的混合报价，不是品种
+            continue
+        bins = price_bins(g, None)
+        total = sum(r["条数"] for r in bins)
+        if total < floor:
+            continue
+        out[f"{cat}/{breed}"] = bins
+    return out
+
+
+def render_breed_prov_bar(by_breed_prov, min_provs: int = 2) -> str:
+    """同品种跨省均价对比——剥离品种结构后真正的地域差异。
+
+    by_prov 按品类分省，仍混着品种：一个省均价高，可能是因为它主产秦脆，
+    不是产地溢价。这张图把品种固定住，各省放在同一根 y 轴上比，
+    才回答得出官方要的「各省份同品种均价」。
+
+    只画覆盖省份最多的那个品种：一张图一套 y 轴，两个品种的量级差会把矮的一组压扁。
+    """
+    if by_breed_prov is None or by_breed_prov.empty:
+        return ""
+    if "品种" not in by_breed_prov.columns:
+        return ""
+    span = by_breed_prov.groupby(["品类", "品种"])["省份"].nunique().sort_values(ascending=False)
+    if span.empty:
+        return ""
+    cat, breed = span.index[0]
+    sub = by_breed_prov[(by_breed_prov["品类"] == cat) & (by_breed_prov["品种"] == breed)]
+    if len(sub) < min_provs:
+        return ""
+    data = sub.sort_values("均价")
+    bar = (
+        Bar(init_opts=opts.InitOpts(width="1000px", height="460px"))
+        .add_xaxis(data["省份"].tolist())
+        .add_yaxis("均价（元/公斤）", data["均价"].tolist())
+        .set_global_opts(
+            title_opts=opts.TitleOpts(
+                title=f"同品种跨省均价对比（{breed}）",
+                subtitle=f"品种固定不变，只比产地；每省样本≥{config.PROV_MIN_N} 条；"
+                         f"覆盖 {len(data)} 个省份"),
+            yaxis_opts=opts.AxisOpts(name="元/公斤"),
+            xaxis_opts=opts.AxisOpts(name="省份", axislabel_opts=opts.LabelOpts(rotate=45)),
+            tooltip_opts=opts.TooltipOpts(trigger="axis"))
+    )
+    return _write(bar, "breed_prov_bar.html")
+
+
 def render_dist_table(all_prices) -> str:
     """价格区间分布表（方案原文要求的是「表」，不是饼图）。
 
@@ -298,6 +362,9 @@ def render_dist_table(all_prices) -> str:
 </body></html>"""
     path = config.OUTPUT_DIR / "dist_table.html"
     path.write_text(html, encoding="utf-8")
+    # 返回绝对路径，与 _write() 的其余图表保持一致（它们都走 render_offline）。
+    # 折成相对路径是写 result.json 那一刻的事，由 main 统一做——
+    # 在这里折会让「进程内读文件」和「写进交付 JSON」两件事混在一起。
     return str(path)
 
 

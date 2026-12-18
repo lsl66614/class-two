@@ -243,6 +243,13 @@ def _finish(station: str, df, city: str, report: dict, obs_alarms: list,
               "alarms": alarm_summary,
               "advice": adv, "summary": summary,
               "drift": dr, "charts": charts}
+    # 写盘前把图表路径折成相对项目根：result.json 会随交付包发给别人，
+    # 绝对路径到那台机器上指不到任何东西。图表本身仍用绝对路径渲染与读回，
+    # 只有落进 JSON 的这一份是相对的（见 chart_export.portable）。
+    result["charts"] = {k: chart_export.portable(v) if v else v
+                        for k, v in charts.items()}
+    if dr.get("chart"):
+        result["drift"] = {**dr, "chart": chart_export.portable(dr["chart"])}
     out = config.OUTPUT_DIR / "result.json"
     out.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
     log.info(f"      结果已写 {out}")

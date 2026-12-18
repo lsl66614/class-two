@@ -134,6 +134,19 @@ sched2 = scheduler_base.build_scheduler(cfg, _noop, "weather", log, blocking=Fal
 check("不传 args 时为空", list(sched2.get_jobs()[0].args) == [],
       f"实际 {list(sched2.get_jobs()[0].args)}")
 
+log = make_log()
+scheduler_base.build_scheduler(cfg, _noop, "weather", log,
+                               args=[cfg.STATION_ID], blocking=False,
+                               note=f"站点 {cfg.STATION_ID}")
+check("note 拼进启动日志", any(f"站点 {cfg.STATION_ID}" in l for l in log.handlers[0].lines),
+      f"实际 {log.handlers[0].lines}")
+
+log = make_log()
+scheduler_base.build_scheduler(cfg, _noop, "weather", log, blocking=False)
+check("不传 note 时不留空逗号",
+      any(l.endswith("小时") or l.endswith("19:00") for l in log.handlers[0].lines),
+      f"实际 {log.handlers[0].lines}")
+
 
 # ============================================================
 # 4. _describe 不把列表原样打出来
@@ -167,6 +180,9 @@ try:
 except AttributeError:
     raised = True
 check("启动前读 next_run_time 抛 AttributeError", raised)
+
+# hasattr 不抛、返回 False（常被误传成「也会抛」，用它锁住真实行为）
+check("hasattr 不抛、返回 False", hasattr(sched.get_jobs()[0], "next_run_time") is False)
 
 threading.Thread(
     target=lambda: scheduler_base.run_forever(sched, log), daemon=True,

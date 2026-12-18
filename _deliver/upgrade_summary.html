@@ -1365,21 +1365,19 @@ def _t(r, key):
 
 <h2>六、<code>next_run_time</code> 的坑</h2>
 
-<pre><code> def _print_jobs(sched) -&gt; None: 
-     """必须在 sched.start() 之后调用：APScheduler 3.11 的 Job.next_run_time 是 
-     延迟属性，调度器启动前访问会抛 AttributeError（用 hasattr 判断也会抛）。 
-     """ 
-     for j in sched.get_jobs(): 
-         try: 
-             nxt = j.next_run_time 
-         except AttributeError: 
+<pre><code> def _print_jobs(sched) -&gt; None:
+     """必须在 sched.start() 之后调用：APScheduler 3.11 的 Job.next_run_time
+     是 __slots__ 属性，启动前该槽未赋值，直接访问抛 AttributeError。
+     """
+     for j in sched.get_jobs():
+         try:
+             nxt = j.next_run_time
+         except AttributeError:
              nxt = None </code></pre>
 
-<p><strong>这个坑非常反直觉</strong>：<code>next_run_time</code> 是「延迟属性」（property），调度器没启动时它内部要算的东西还不存在，所以直接抛 <code>AttributeError</code>。</p>
+<p><strong>这个坑非常反直觉</strong>：<code>next_run_time</code> 是 <code>__slots__</code> 上的槽位，调度器没启动时它还没被赋值，所以直接访问抛 <code>AttributeError</code>。</p>
 
-<p>更坑的是 <strong><code>hasattr()</code> 也会抛</strong> —— 因为 <code>hasattr</code> 内部就是 try/except AttributeError，但 APScheduler 抛的可能不是这个异常，或者 property 的 getter 本身崩了。</p>
-
-<p><strong>所以只能用 try/except 硬兜。</strong> 代码注释把这一点写出来了，说明作者踩过。</p>
+<p><strong>实测澄清一个容易写错的细节</strong>：<code>hasattr(j, 'next_run_time')</code> <strong>不抛异常，返回 <code>False</code></strong>——因为 <code>hasattr</code> 内部就是 try/except AttributeError，把这个异常吞掉了。所以它其实可以安全用来判断。但既然 <code>try/except</code> 更直白、也不依赖这个实现细节，代码里用后者。</p>
 
 <hr>
 
@@ -1410,7 +1408,7 @@ def _t(r, key):
 
 <p>预期输出：</p>
 
-<pre><code> 调度器已配置：每日 (7, 19) 时的 00 分，站点 57083 
+<pre><code> 调度器已配置：每日 07:00、19:00，站点 57083
  weather_daily | cron[hour='7,19', minute='0'] | misfire 600 | coalesce True </code></pre>
 
 <p><strong>验证二：立即跑一次任务体</strong></p>

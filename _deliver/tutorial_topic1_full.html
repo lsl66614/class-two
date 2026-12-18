@@ -1174,6 +1174,8 @@ def _t(r, key):
 
 <p>给作业起个名字。<code>replace_existing=True</code> 表示：如果已经有同名作业，用新的替换，不报错。<strong>这保证代码改了调度时间后重启不会冲突。</strong></p>
 
+<p><strong>这一段代码现在放在 <code>common/scheduler_base.py</code>，三个课题共用。</strong> 下面讲的是装配逻辑本身；各课题的 <code>src/scheduler.py</code> 只是薄适配层，只写「作业体是什么、作业叫什么」。</p>
+
 <hr>
 
 <h2>四、<code>_job()</code> 为什么必须自己吞异常</h2>
@@ -1213,19 +1215,19 @@ def _t(r, key):
 
 <h2>六、<code>next_run_time</code> 的坑</h2>
 
-<pre><code> def _print_jobs(sched) -&gt; None: 
-     """必须在 sched.start() 之后调用：APScheduler 3.11 的 Job.next_run_time 是 
-     延迟属性，调度器启动前访问会抛 AttributeError（用 hasattr 判断也会抛）。 
-     """ 
-     for j in sched.get_jobs(): 
-         try: 
-             nxt = j.next_run_time 
-         except AttributeError: 
+<pre><code> def _print_jobs(sched) -&gt; None:
+     """必须在 sched.start() 之后调用：APScheduler 3.11 的 Job.next_run_time
+     是 __slots__ 属性，启动前该槽未赋值，直接访问抛 AttributeError。
+     """
+     for j in sched.get_jobs():
+         try:
+             nxt = j.next_run_time
+         except AttributeError:
              nxt = None </code></pre>
 
-<p><strong>这个坑非常反直觉</strong>：<code>next_run_time</code> 是「延迟属性」（property），调度器没启动时它内部要算的东西还不存在，所以直接抛 <code>AttributeError</code>。</p>
+<p><strong>这个坑非常反直觉</strong>：<code>next_run_time</code> 是 <code>__slots__</code> 上的槽位，调度器没启动时它还没被赋值，所以直接访问抛 <code>AttributeError</code>。</p>
 
-<p>更坑的是 <strong><code>hasattr()</code> 也会抛</strong> —— 因为 <code>hasattr</code> 内部就是 try/except AttributeError，但 APScheduler 抛的可能不是这个异常，或者 property 的 getter 本身崩了。</p>
+<p><strong>实测澄清一个容易写错的细节</strong>：<code>hasattr(j, 'next_run_time')</code> <strong>不抛异常，返回 <code>False</code></strong>——因为 <code>hasattr</code> 内部就是 try/except AttributeError，把这个异常吞掉了。所以它其实可以安全用来判断。但既然 <code>try/except</code> 更直白、也不依赖这个实现细节，代码里用后者。</p>
 
 <p><strong>所以只能用 try/except 硬兜。</strong> 代码注释把这一点写出来了，说明作者踩过。</p>
 
@@ -1258,7 +1260,7 @@ def _t(r, key):
 
 <p>预期输出：</p>
 
-<pre><code> 调度器已配置：每日 (7, 19) 时的 00 分，站点 57083 
+<pre><code> 调度器已配置：每日 07:00、19:00，站点 57083
  weather_daily | cron[hour='7,19', minute='0'] | misfire 600 | coalesce True </code></pre>
 
 <p><strong>验证二：立即跑一次任务体</strong></p>
@@ -1287,13 +1289,18 @@ def _t(r, key):
 
 <p>看 <code>scheduler.py</code> 的文件头注释：</p>
 
-<pre><code> [POS]: topic1_weather 的调度层。与 main 单向依赖（main 不知道调度的存在）， 
-        保证 run_once 既能被定时器调，也能被 CLI 手工调一次 </code></pre>
+<pre><code> [POS]: topic1_weather 的调度层，**薄适配层**。触发方式、misfire 宽限、
+       启动时打印下次触发时间的机制全部在 common/scheduler_base 里，
+       本文件只决定「作业体是什么、作业叫什么、日志组件叫什么」。
+       与 main 单向依赖（main 不知道调度的存在），保证 run_once 既能被定时器调，
+       也能被 CLI 手工调一次 </code></pre>
 
-<p><strong><code>main.py</code> 完全不知道 <code>scheduler.py</code> 的存在。</strong> 这个方向很重要：</p>
+<p><strong>这里有两层依赖方向，都很重要。</strong></p>
 
-<pre><code> scheduler.py  →  main.py  →  fetcher / clean / db / advice / analyze 
-      ↑ 
+<p><strong>第一层：<code>main.py</code> 完全不知道调度器的存在。</strong></p>
+
+<pre><code> scheduler.py  →  main.py  →  fetcher / clean / db / advice / analyze
+      ↑
    依赖它，但它不知道你 </code></pre>
 
 <p>这叫<strong>依赖倒置的一种朴素形式</strong>：底层组件不知道谁在调用它。好处是：</p>
@@ -1303,6 +1310,15 @@ def _t(r, key):
 <li>未来 Web API 也可以调 <code>run_once</code></li>
 
 <p><strong>加一个调用方，不需要改 <code>main.py</code> 一行代码。</strong></p>
+
+<p><strong>第二层：装配逻辑不重复写三份。</strong> 三个课题的调度器原先除作业体外逐行相同（各约 60 行）：
+触发方式二选一、misfire 宽限、启动监听器、Ctrl-C 退出。改一处要同步三处，
+<strong>而漏改的那个不会报错</strong>——只会在某个深夜少跑一次采集，事后根本查不出来。</p>
+
+<p>现在装配在 <code>common/scheduler_base.py</code>，各课题的 <code>src/scheduler.py</code> 只剩作业体。
+<code>common/tests/test_scheduler_base.py</code>（37 条断言）锁住三个课题的触发时刻、
+宽限时长、作业 id 不互相串味——这三项是按课题特性逐个定的（600 / 7200 / 1800 秒），
+<strong>写错不会报错</strong>，所以必须有测试盯着。</p>
 
 <hr>
 

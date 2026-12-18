@@ -120,7 +120,8 @@ APScheduler 默认是 **1 秒**（不是 3 秒，`base.py` 的 `_job_defaults` �
 **3. 启动时必须打印下次触发时间。**
 
 `Job.next_run_time` 在 `scheduler.start()` 之前读取会抛 `AttributeError`
-（`Job` 用 `__slots__`，`hasattr` 同样抛）。因此打印动作**只能在
+（`Job` 用 `__slots__`，启动前该槽未赋值；`hasattr` 会返回 `False` 而不抛）。
+因此打印动作**只能在
 `EVENT_SCHEDULER_STARTED` 监听器里做**——写在 `start()` 之前是死代码，
 这正是原实现的缺陷：函数定义了一处、调用零处，日志里永远看不到调度是否真的起来了。
 
