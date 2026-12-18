@@ -423,6 +423,8 @@ def run_once(combos: list[dict] | None = None, max_pages: int | None = None,
         "city_top": analyze.render_city_top(stats["by_city"]),
         "product_bar": analyze.render_product_bar(stats["by_product"]),
         "dist_table": analyze.render_dist_table(stats["all_prices"]),
+        # 品种级区间分布（官方「统计不同品种的价格区间分布」的完整落点）
+        "breed_dist_table": analyze.render_breed_dist_table(stats["all_prices"]),
         "dist_pie": analyze.render_dist_pie(stats["all_prices"]),
         "price_trend": analyze.render_price_trend(stats["price_trend"]),
         # 跨品类（2026-12-17 升级）：单品类时这两张自动返回空串

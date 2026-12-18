@@ -233,13 +233,14 @@ cd topic3_jd && ../.venv/Scripts/python.exe tests/test_health.py
   报告与答辩里用到就必须声明
 - **测试**：三课题都有 `tests/test_*.py`，纯 assert 脚本、无 pytest 依赖，用临时库隔离不碰生产数据。
   课题一 231 条（规则 37 + 预警 43 + 漂移 40 + 存储 19 + 采集 12 + 种子 19 + 离线 23 + 报告 38），
-  课题二 205 条（清洗 58：清洗 + 历史表 + 多品类聚合 + 三处聚合修正 + by_cat_prov 下限
+  课题二 219 条（清洗 58：清洗 + 历史表 + 多品类聚合 + 三处聚合修正 + by_cat_prov 下限
   + province_filter 更新；断点 47：跨日分区、组合键、续抓页码、purge + 增量入库游标
   commit / 跨进程重启 / 异常游标不动 + state.json 原子写；端到端增量入库 8；
   陈旧检测 14；同品种跨省口径 23：by_breed_prov 跨省过滤、product=category 排除、
   品种级分箱、报告数字指回 result.json；走势分品类 18：按采集日×品类分组、均价不混算、
   图两条线、单日降级、旧 result.json 兼容；采集层健壮性 37：network_error 封顶、
-  http_error、structure_changed、429 → RateLimited、resume 带 got、续抓 already_got 判 reached_total），
+  http_error、structure_changed、429 → RateLimited、resume 带 got、续抓 already_got 判 reached_total；
+  品种级区间表 14：矩阵表结构、样本不足排除、混合报价排除、空数据退化、报告图注），
   课题三 156 条（清洗 131：型号抽取 + 多型号剔除 + 中文型号白名单 + CPU 归一 +
   跨关键词归属 + 品牌渠道拆分 + 历史表当天作用域 + 跨日降价榜；健康状态 25：登录/风控拦截落盘、
   stale 判定区分「调度器死了」与「被登录态挡住」），

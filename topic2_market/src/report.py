@@ -334,6 +334,7 @@ def render_report(result_path: Path | None = None, out_path: Path | None = None)
         "city_top": "高价城市 TOP15，每个品类各取各的",
         "product_bar": "各品种均价（样本最多的品类）",
         "dist_table": "价格区间分布表（按品类分块）",
+        "breed_dist_table": "品种级价格区间分布表（行=品种、列=区间、单元格=条数）",
         "dist_pie": "价格区间分布饼图（按品类分块）",
         "price_trend": "按品类分开的采集日均价走势（读历史表，单日降级）",
         "category_bar": "品类均价对比",
