@@ -50,6 +50,18 @@ def render_report(result_path: Path | None = None,
     w(f"> 生成时间：{d.get('generated_at', '未知')}  |  数据源：中国气象局 "
       f"`weather.cma.cn`  |  站点 {config.STATION_ID}")
     w("")
+    if cr.get("all_dates_bad"):
+        # 温度/风字段都齐，唯独日期把全部行剔光——平台改了日期格式。
+        # 没有这条告警，「有效 0 条」会被当成正常的数据质量剔除。
+        w("> **告警：全部行的日期解析失败**（原始 "
+          f"{cr.get('raw', 0)} 条，日期坏 {cr.get('dropped_invalid_date', 0)} 条）。"
+          "疑似平台改了日期格式（如「2026年12月18日」），本轮产出为空。"
+          "请人工核对接口返回格式后调整 `clean.py` 的日期解析。")
+        w("")
+    if cr.get("missing_field"):
+        w(f"> **提示：接口缺字段**（{cr.get('missing_field', 0)} 行已兜底为空串）。"
+          "接口可能改版，请核对 `fetcher.py` 的字段清单。")
+        w("")
 
     # ---- 一、官方预警 ----
     # 放在最前面：气象台已经发布的东西比我们按阈值算出来的更权威。

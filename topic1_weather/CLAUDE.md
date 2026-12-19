@@ -16,7 +16,12 @@
 - `src/fetcher.py`: 采集层。`fetch_forecast()` / `fetch_now()`，tenacity 退避重试；
   **冷却在重试内部按"距上次请求的真实间隔"计算**，不是调用前睡一次；
   导出 `BusinessError`——接口 `code != 0` 属于业务错误，**不重试**（见关键事实）
-- `src/clean.py`: 清洗层。`clean_daily()` 把接口 daily 数组规整成表，记录每步剔除了什么
+- `src/clean.py`: 清洗层。`clean_daily()` 把接口 daily 数组规整成表，记录每步剔除了什么。
+  三个对抗性修复（2026-12-19）：风字段缺失用 object dtype 兜底不崩（接口改版少回字段
+  不该让整轮采集死掉）；日期步剔光全部行时置 `all_dates_bad=True` 报警签名（平台改
+  日期格式的静默全剔）；空输入也交同构 report（`clean` 键必须有，main 无条件读它）。
+  空串→None 必须 object dtype + mask 赋值：pandas 3.x 的 str dtype 上
+  `replace("", None)` 与 `.loc[mask]=None` 都产出 NaN 而不是 None，规则层判 `is None` 会漏
 - `src/db.py`: 存储层。三张表：`forecast_daily`（最新快照，覆盖写 + 清理过期行）、
   `forecast_history`（每次采集追加，主键含采集时次与 `source`）、
   `observation`（实时观测，带保留策略）。另导出 `load_forecast()`（离线重跑读回快照）
@@ -53,6 +58,8 @@
 - `tests/test_seed.py`: 种子脚本回归测试，19 条断言（标 demo、purge 只删 demo、固定种子可复现）
 - `tests/test_offline.py`: 离线重跑回归测试，23 条断言（不写库、不伪造统计、与联网口径一致）
 - `tests/test_report.py`: 报告层回归测试，38 条断言
+- `tests/test_adversarial.py`: 对抗性测试，17 条断言（2026-12-19 补）。字段缺失不崩、
+  日期全剔报警签名、越界置空、插值、report 告警块端到端渲染
 - `data/weather.db`: SQLite 库，由 `db.init_schema()` 首次运行时创建
 - `logs/`: 按天切分的日志文件
 - `output/`: 四张 HTML 图 + `result.json` + `report.md`

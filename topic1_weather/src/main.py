@@ -61,6 +61,19 @@ def run_once(station: str = config.STATION_ID) -> dict:
     log.info(f"      原始 {report['raw']} → 有效 {report['clean']}，"
              f"补插 {report['filled_missing_temp']} 个温度值，"
              f"剔除越界 {report['dropped_out_of_range']}")
+    if report.get("all_dates_bad"):
+        # 平台改了日期格式才会这样：温度/风字段都齐，唯独日期把全部行剔光。
+        # 不报警的话这轮会静默产出空库，报告显示「有效 0 条」而无人知道为什么。
+        log.error("      **全部行的日期都解析失败**（原始 %d 条，日期坏 %d）——"
+                  "疑似平台改了日期格式（如「2026年12月18日」），本轮产出为空，"
+                  "请人工核对接口返回格式后调整 clean.py 的日期解析",
+                  report["raw"], report["dropped_invalid_date"])
+    if report.get("missing_field"):
+        log.warning("      接口缺字段 %d 行（%s 已兜底为空串）——接口可能改版，"
+                    "请核对 fetcher 的字段清单",
+                    report["missing_field"],
+                    ", ".join(c for c in ("dayWindDirection", "dayWindScale",
+                                         "nightWindDirection", "nightWindScale")))
 
     log.info("[3/6] 入库")
     db.init_schema()
