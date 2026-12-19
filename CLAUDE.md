@@ -23,7 +23,11 @@ Python 3.12 + requests + BeautifulSoup4 + pandas + SQLAlchemy + pyecharts + APSc
 
 - `common/chart_export.py`：
   - `render_offline(chart, out_dir, name)` —— 渲染 pyecharts 图表后，把 HTML 里的 echarts CDN
-    引用换成本地 `assets/echarts.min.js`，并从候选路径拷一份 1.1 MB 的 echarts 6.0.0 过去
+    引用换成本地 `assets/echarts.min.js`，并从候选路径拷一份 1.1 MB 的 echarts 6.0.0 过去；
+    顺手把浏览器标签页标题从 pyecharts 的默认值换成图自己的标题（见「图表必须离线可开」）
+  - `chart_page_title(chart, fallback="")` —— 从 `chart.options["title"]` 取标签页标题。
+    注意该值是 **TitleOpts 对象**不是 dict（序列化发生在渲染时），要先摸 `.opts`，
+    而 `.opts` 是 `list[dict]`；`<` `>` `&` 做 HTML 转义，超 40 字符截断
   - `offline_status(out_dir)` —— 报告该课题 output 是否真的能离线打开，供 `main.py` 写进 `result.json`
   - `portable(path)` —— 把绝对路径折成「相对项目根」形式，**仅供写进 `result.json` 用**。
     交付包会发到别的机器上，`D:\crawler-course\...` 到那边指不到任何东西；
@@ -67,6 +71,13 @@ Python 3.12 + requests + BeautifulSoup4 + pandas + SQLAlchemy + pyecharts + APSc
 
 三课题现状：`output/*.html` 全部引用 `assets/echarts.min.js`，双击即可打开。
 新增图表时必须走 `common.chart_export.render_offline`，不要直接调 `chart.render()`。
+
+**标签页标题也归它管**：pyecharts 一律把 `<title>` 写成 `Awesome-pyecharts`，
+交付时一个目录十几张图、浏览器标签页全叫这个名字，认不出谁是谁。
+`render_offline` 渲染后把标题换成图自己 `TitleOpts(title=...)` 的文字，
+没有 title 组件的用文件名兜底。**只替换默认值**：调用方显式传过
+`InitOpts(page_title=...)` 时不动它。副标题（`subtext`）不进标签页——
+它是图内的口径说明，实测长的有 40 字，拼进去会被截成「…覆盖」这种半句话。
 
 **离线化状态要能检查**：三个课题的 `result.json` 都有 `offline_ready` 字段。
 它为 `false` 时控制台会打印「离线化失败，HTML 将依赖 CDN」并给出修复路径。
@@ -122,6 +133,7 @@ cd topic2_market && ../.venv/Scripts/python.exe tests/test_checkpoint.py
 cd topic3_jd && ../.venv/Scripts/python.exe tests/test_clean.py
 cd topic3_jd && ../.venv/Scripts/python.exe tests/test_health.py
 .venv/Scripts/python.exe common/tests/test_scheduler_base.py
+.venv/Scripts/python.exe common/tests/test_chart_export.py
 ```
 
 ## 三个课题的数据源事实（均为实测，详见各 L2）
@@ -247,8 +259,11 @@ cd topic3_jd && ../.venv/Scripts/python.exe tests/test_health.py
   课题三 156 条（清洗 131：型号抽取 + 多型号剔除 + 中文型号白名单 + CPU 归一 +
   跨关键词归属 + 品牌渠道拆分 + 历史表当天作用域 + 跨日降价榜；健康状态 25：登录/风控拦截落盘、
   stale 判定区分「调度器死了」与「被登录态挡住」），
-  `common/` 37 条（调度装配 37：三课题触发时刻/宽限/作业 id 不串味、interval 模式、
-  位置参数透传、启动监听器与 `on_start` 回调、`hasattr` 的真实行为）。**合计 708 条**（逐套件实测）。
+  `common/` 63 条（调度装配 37：三课题触发时刻/宽限/作业 id 不串味、interval 模式、
+  位置参数透传、启动监听器与 `on_start` 回调、`hasattr` 的真实行为；
+  图表输出 26：标签页标题取名与转义、显式 page_title 不被覆盖、无 title 组件用文件名兜底、
+  离线化失败时保留 CDN 写法但标题照改、offline_status 仍能报出依赖、portable 折路径）。
+  **合计 734 条**（逐套件实测）。
   改清洗规则、聚合口径或历史表写入后必须重跑对应课题的测试
 
 ## 分层约定（三个课题一致）

@@ -6,7 +6,7 @@
     python verify.py
 
 它依次验证四件事（全部不联网、不碰生产数据）：
-  1) 7 个测试文件、205 条断言全过（测试内部用临时库，跑完自动清理）
+  1) 9 个测试文件、267 条断言全过（测试内部用临时库，跑完自动清理）
   2) expand_combos 能展开（--dry-run 等价物，打印组合清单）
   3) --offline 出图链路通（空库时走势图跳过属正常状态，不是错误）
   4) 图表离线化真的成功（offline_ready=true，否则 HTML 会白屏）
@@ -41,8 +41,9 @@ TEST_FILES = [
     "test_price_trend.py",        # 18
     "test_fetcher_resilience.py", # 37
     "test_breed_dist.py",         # 14
+    "test_adversarial.py",        # 48
 ]
-TOTAL_ASSERTS = 219
+TOTAL_ASSERTS = 267
 
 STEPS = []
 

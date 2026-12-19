@@ -1,6 +1,6 @@
 {
   "city": "郑州",
-  "generated_at": "2026-12-17 21:23:52",
+  "generated_at": "2026-12-19 12:40:53",
   "offline_replay": true,
   "clean_report": {
     "raw": 7,
@@ -19,13 +19,13 @@
     "echarts_size": 1117939,
     "cdn_dependent": []
   },
-  "stale": false,
+  "stale": true,
   "stale_info": {
-    "stale": false,
-    "previous_generated_at": "2026-12-17 21:17:24",
-    "age_hours": 0.1,
+    "stale": true,
+    "previous_generated_at": "2026-12-17 21:23:52",
+    "age_hours": 39.3,
     "threshold_hours": 18.0,
-    "note": "数据新鲜"
+    "note": "数据陈旧，调度可能已停止"
   },
   "alarms": {
     "n": 2,

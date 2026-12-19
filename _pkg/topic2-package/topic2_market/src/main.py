@@ -231,8 +231,8 @@ def run_once(combos: list[dict] | None = None, max_pages: int | None = None,
             round_no = ck.round_no
         all_rows = ck.rows            # 续上已落盘的行，避免重复抓
 
-        # 边采边入库。原先整轮跑完才 upsert，一轮 40~70 分钟的窗口里
-        # 进程被杀 / 机器休眠，rows.jsonl 保住了行但库里没有，必须续跑到完才落库。
+        # 边采边入库。原先整轮跑完才 upsert，一轮 79 组合实测 1 小时 43 分，
+        # 这个窗口里进程被杀 / 机器休眠，rows.jsonl 保住了行但库里没有，必须续跑到完才落库。
         # 每个组合提交一次，把「已抓但没入库」的窗口缩到单组合。
         # upsert 按唯一键幂等，重复提交不产生重复行，所以这里的容错原则是
         # 「失败就继续采」——数据还在断点里，下一批提交会捎上，最后的整轮入库再兜一次。
@@ -396,6 +396,13 @@ def run_once(combos: list[dict] | None = None, max_pages: int | None = None,
                  report["clean"], report["drop_no_price"], report["drop_unknown_unit"],
                  report["drop_out_of_range"], report.get("drop_bad_date", 0),
                  report["converted"])
+        if report.get("all_dates_bad"):
+            # 平台改了日期格式才会这样：价格/单位/越界一步都没剔，唯独日期把全部行剔光。
+            # 不报警的话这轮会静默产出空库，报告显示"有效 0 条"而无人知道为什么。
+            log.error("      **全部行的日期都解析失败**（原始 %d 条，日期坏 %d）——"
+                      "疑似平台改了日期格式（如「2026年12月18日」），本轮产出为空，"
+                      "请人工核对页面格式后调整 clean.py 的日期解析",
+                      report["raw"], report.get("drop_bad_date", 0))
 
         log.info("[3/4] 入库")
         db.init_schema()

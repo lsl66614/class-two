@@ -14,7 +14,7 @@
 它不是你采的，但以它为准——你的采集从第 3 天（2026-12-19）接着往历史表追加。
 
 【开工三步】
-1. python verify.py（219 条断言 + 组合展开 + 出图链路，全过才算环境就绪）
+1. python verify.py（267 条断言 + 组合展开 + 出图链路，全过才算环境就绪）
 2. cd topic2_market/src && python main.py --offline（不联网，11 张图应全出，
    db_total_rows=1080、coverage 24/111/50——对不上先查数据再查代码）
 3. 首次真实采集：python main.py --provinces 全国（按 SKILL.md 限流纪律：
@@ -36,7 +36,7 @@
 ```
 SKILL.md                     技能包正文：数据源事实、限流纪律、采集流程、断点、调度适配器、排障
 README.md                    本文件
-verify.py                    一键自检（219 断言 + 组合展开 + 出图链路，解压后第一条命令）
+verify.py                    一键自检（267 断言 + 组合展开 + 出图链路，解压后第一条命令）
 requirements.txt             直接依赖清单（== 精确锁版本，见文件头说明）
 common/                      三课题共用模块（本包只带课题二用到的三个 + echarts.min.js）
   chart_export.py            图表离线化（render_offline / offline_status / portable）
@@ -47,7 +47,7 @@ topic2_market/
   CLAUDE.md                  L2 文档：成员清单、断点设计、采集事故记录、关键事实
   src/                       十层代码：config/fetcher/clean/db/analyze/main/
                              checkpoint/scheduler/logger/report
-  tests/                     8 个测试文件，219 条断言
+  tests/                     9 个测试文件，267 条断言
 ```
 
 **含**（本「含数据版」）：`data/market.db`（581K 真实采集数据，见下方交接说明）。
@@ -73,7 +73,7 @@ topic2_market/
 1. **加载技能**：把 `SKILL.md` 作为技能/系统提示注入，或让 agent 先读它再动手。
 2. **解压**：`topic2-package/` 整个目录拷到目标机器任意位置（路径无关，`config.py` 按 `__file__` 定位）。
 3. **建环境**：`python -m venv .venv && .venv/Scripts/python -m pip install -r requirements.txt`（Python 3.10+）。
-4. **验证**：`python verify.py`（219 条断言 + 组合展开 + 出图链路一次验完，全过才算环境就绪）。
+4. **验证**：`python verify.py`（267 条断言 + 组合展开 + 出图链路一次验完，全过才算环境就绪）。
 5. **采集**：`python main.py --provinces 全国`（轻量 79 组合）起步；全量 632 组合见 SKILL.md 第 10 节。
 6. **定时**：SKILL.md 第 7 节——薄适配层 `scheduler.py` + 平台计划任务（cron/systemd/schtasks 任选）。
 

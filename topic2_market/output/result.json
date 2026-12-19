@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-19 01:33:03",
+  "generated_at": "2026-12-19 12:40:50",
   "clean_report": {
     "raw": 423,
     "drop_no_price": 0,
@@ -753,7 +753,7 @@
   "stale_info": {
     "stale": false,
     "previous_generated_at": "2026-12-18 23:32:49",
-    "age_hours": 2.0,
+    "age_hours": 13.1,
     "threshold_hours": 30,
     "basis": "库内 fetched_at",
     "offline_replay": true,

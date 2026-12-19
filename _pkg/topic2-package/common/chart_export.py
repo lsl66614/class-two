@@ -1,10 +1,13 @@
 """
 [INPUT]: 依赖 pathlib 与 shutil 操作文件；正则替换 HTML 里的 CDN 引用；依赖标准库 logging
-[OUTPUT]: 导出 render_offline(chart, out_dir, name)、ensure_local_echarts(out_dir)、
-          find_echarts_source()、offline_status(out_dir)、portable(path)。
+[OUTPUT]: 导出 render_offline(chart, out_dir, name)、chart_page_title(chart, fallback)、
+          ensure_local_echarts(out_dir)、find_echarts_source()、offline_status(out_dir)、
+          portable(path)。render_offline 除本地化 echarts 引用外，还把浏览器标签页标题
+          从 pyecharts 默认值换成图自己的 title 组件文字。
           前四个返回真实可用的绝对路径；portable() 专供写进 result.json 时折成相对项目根
 [POS]: 三个课题共用的图表输出层。pyecharts 只会写 HTML，离线化这一步是它不管的；
        同时负责把"能不能离线开"这个事实报给 main.py，写进 result.json。
+       标签页标题同理：pyecharts 一律写 Awesome-pyecharts，交付时十张图分不清谁是谁。
        告警走 logging，由各课题的 logger 决定落到哪个文件
 [PROTOCOL]: 更新本头后同步检查 ../CLAUDE.md
 """
@@ -18,6 +21,12 @@ log = logging.getLogger(__name__)
 
 # pyecharts 生成的 HTML 固定引用这个 CDN
 _ECHARTS_CDN = re.compile(r'https://assets\.pyecharts\.org/assets/v\d+/echarts\.min\.js')
+
+# pyecharts 不写 page_title 时的浏览器标签页标题。
+# 交付时一个 output 目录有十来张图，标签页全叫这个名字就认不出谁是谁，
+# 答辩开着排排标签页只能挨个点。render_offline 顺手把它换成图自己的标题。
+_DEFAULT_PAGE_TITLE = "Awesome-pyecharts"
+_PAGE_TITLE_RE = re.compile(r"(<title>)(.*?)(</title>)", re.S)
 
 # 项目根（common/ 的上一级）。候选路径先按项目内找，再退回开发机残留路径。
 _PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -131,12 +140,64 @@ def portable(path) -> str:
         return str(path)
 
 
+def chart_page_title(chart, fallback: str = "") -> str | None:
+    """从图表自己的 title 组件里取一个能当浏览器标签页标题的短串。
+
+    取不到就用 fallback（通常是文件名去后缀），都没有则返回 None。
+    `chart.options["title"]` 放的是 TitleOpts **对象**而不是 dict（序列化要到渲染时才发生），
+    所以要先摸 `.opts`；而 `.opts` 又是 list[dict]，取第一项。
+    Grid/Page 这类组合图根本没有 title 组件，走 fallback。
+    """
+    try:
+        raw = chart.options.get("title")
+    except AttributeError:
+        raw = None
+    opts = getattr(raw, "opts", raw)
+    if isinstance(opts, list):
+        opts = opts[0] if opts else None
+
+    text = ""
+    if isinstance(opts, dict):
+        # 只取主标题，不拼副标题：subtext 是图内的口径说明（实测长的有 40 字），
+        # 拼进标签页会被截成「…覆盖」「…中线」这种半句话，比原名还难认
+        text = str(opts.get("text") or "").strip()
+    text = re.sub(r"\s+", " ", text).strip() or (fallback or "").strip()
+    if not text:
+        return None
+    # 标题里的 < 会破坏 <title> 标签结构，& 会被当成实体开头
+    text = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    return text[:40]
+
+
+def _fix_page_title(path: Path, title: str | None) -> None:
+    """把 HTML 里 pyecharts 的默认标签页标题换成图自己的标题。
+
+    只替换默认值与空标题：调用方显式传过 `InitOpts(page_title=...)` 时不动它。
+    """
+    if not title:
+        return
+
+    def repl(m):
+        cur = m.group(2).strip()
+        if cur and cur != _DEFAULT_PAGE_TITLE:
+            return m.group(0)
+        return m.group(1) + title + m.group(3)
+
+    html = path.read_text(encoding="utf-8")
+    new, n = _PAGE_TITLE_RE.subn(repl, html, count=1)
+    if n and new != html:
+        path.write_text(new, encoding="utf-8")
+
+
 def render_offline(chart, out_dir: Path, name: str) -> str:
-    """渲染图表到 out_dir/name，并把 echarts 的 CDN 引用换成本地相对路径。
+    """渲染图表到 out_dir/name：本地化 echarts 引用 + 改掉默认标签页标题。
 
     为什么必须做：课程汇报会在别的机器上演示，报告也要拷给别人。
     只要那台机器没网，pyecharts 默认的输出就是一张白纸——不是图坏了，
     是 echarts.js 没下载下来。本地化之后双击就能开。
+
+    标题这件事与离线化无关，所以放在 ensure 的分支外面：即使本机没有 echarts
+    源文件，产出的 HTML 也该有正确的标签页名。
 
     返回**绝对路径**：调用方拿它读文件、取文件名，两件事都要它真实可用。
     要写进 result.json 时由调用方过一道 `portable()`。
@@ -146,6 +207,10 @@ def render_offline(chart, out_dir: Path, name: str) -> str:
     path = out_dir / name
     chart.render(str(path))
 
+    # 只在 echarts 真就位时才替换 CDN 引用（这是原有行为，说清理由）：
+    # 本机没有源文件时保留 CDN 写法，offline_status 才能准确报出
+    # 「哪些 HTML 还依赖外网」。改成指向不存在的本地路径同样是白屏，
+    # 但报告里就看不出原因了。
     if ensure_local_echarts(out_dir):
         html = path.read_text(encoding="utf-8")
         html = _ECHARTS_CDN.sub("assets/echarts.min.js", html)
@@ -153,4 +218,6 @@ def render_offline(chart, out_dir: Path, name: str) -> str:
     else:
         # 不再静默返回：图仍然产出（有网能看），但必须让人看见降级了
         _warn_missing(out_dir)
+
+    _fix_page_title(path, chart_page_title(chart, Path(name).stem))
     return str(path)

@@ -72,6 +72,14 @@ def render_report(result_path: Path | None = None, out_path: Path | None = None)
       f"轮间冷却 {config.RATE_LIMIT_BACKOFF} 秒）")
     w(f"- 本次入库：原始 {cr.get('raw', 0)} 条 → 有效 {cr.get('clean', 0)} 条，"
       f"「元/斤」→「元/公斤」换算 {cr.get('converted', 0)} 条")
+    if cr.get("all_dates_bad"):
+        # 价格/单位/越界一步都没剔，唯独日期把全部行剔光——平台改了日期格式。
+        # 没有这条告警，"有效 0 条"会被当成正常的数据质量剔除。
+        w("")
+        w("> **告警：全部行的日期解析失败**（原始 "
+          f"{cr.get('raw', 0)} 条，日期坏 {cr.get('drop_bad_date', 0)} 条，"
+          "无价格/单位未知/越界均为 0）。疑似平台改了日期格式（如「2026年12月18日」），"
+          "本轮产出为空。请人工核对页面格式后调整 `clean.py` 的日期解析。")
     w("")
     if cr.get("offline_replay"):
         w(f"> 本次为**离线重放**（只重出图，未联网）。{cr.get('note', '')}")
